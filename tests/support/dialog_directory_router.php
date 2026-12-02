@@ -34,6 +34,27 @@ class SimulatedDialogDirectoryWebTelegramClient extends WebTelegramClient
         };
     }
 
+    /** Stands for MadelineProto, which streams the media inline with its real type. */
+    public function previewToBrowser(string $chat, int $messageId): void
+    {
+        if ($messageId !== 707) {
+            throw new RuntimeException('Message has no media payload');
+        }
+        header('Content-Type: video/mp4');
+        header('Content-Disposition: inline');
+        echo 'video bytes';
+    }
+
+    /** Message 707 is a video, 706 a photo; others fail like a deleted message. */
+    public function downloadToPath(string $chat, int $messageId, string $path, ?callable $progress = null): string
+    {
+        return match ($messageId) {
+            707 => (file_put_contents($path, 'video bytes') !== false ? '<video & clip>.mp4' : ''),
+            706 => (file_put_contents($path, 'photo bytes') !== false ? 'photo_706.jpg' : ''),
+            default => throw new RuntimeException('Message has no media payload'),
+        };
+    }
+
     public function getMedia(string $chat, string $type = '', int $offsetId = 0, int $limit = 20): array
     {
         if ($offsetId > 0) {
@@ -81,4 +102,5 @@ $GLOBALS['telegramWebClientConstructor'] = static function (int $apiId, string $
     return new SimulatedDialogDirectoryWebTelegramClient($apiId, $apiHash, $sessionPath);
 };
 
-require dirname(__DIR__, 2) . '/public/index.php';
+// Pass on index.php's "return false", which asks the built-in server to send a static file.
+return require dirname(__DIR__, 2) . '/public/index.php';

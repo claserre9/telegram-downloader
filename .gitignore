@@ -10,3 +10,5 @@
 MadelineProto.log
 .aider*
 /.junie/guidelines.md
+/public/build/
+/frontend/node_modules/

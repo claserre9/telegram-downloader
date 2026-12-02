@@ -9,6 +9,8 @@ MadelineProto.log
 # Rebuilt in the image or not needed to run it.
 .git/
 vendor/
+frontend/node_modules/
+public/build/
 tests/
 .idea/
 .junie/

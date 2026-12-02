@@ -257,25 +257,98 @@ class WebTelegramClient extends TelegramClient
             throw new RuntimeException('Madeline not initialized');
         }
         $message = $this->findMediaMessage($chat, $messageId);
-
-        $name = null;
-        $size = null;
-
-        if (isset($message['media']['document'])) {
-            $doc = $message['media']['document'];
-            $size = $doc['size'] ?? null;
-            foreach ($doc['attributes'] ?? [] as $attr) {
-                if ($attr['_'] === 'documentAttributeFilename') {
-                    $name = $attr['file_name'];
-                    break;
-                }
-            }
-        } elseif (isset($message['media']['photo'])) {
-            $name = 'photo_' . $message['id'] . '.jpg';
-        }
+        ['name' => $name, 'size' => $size] = self::fileOf($message);
 
         // An octet-stream MIME type makes MadelineProto use Content-Disposition: attachment.
         $madeline->downloadToBrowser($message, null, $size, $name, 'application/octet-stream');
+    }
+
+    /**
+     * Stream a photo or video to the browser so it is shown in the page rather than saved.
+     * Range requests are supported, so a video starts playing at once and can be sought.
+     *
+     * @throws \InvalidArgumentException If inputs are invalid or the media cannot be previewed.
+     * @throws RuntimeException If Madeline is not initialized or the message has no media.
+     * @throws Throwable If the download fails.
+     */
+    public function previewToBrowser(string $chat, int $messageId): void
+    {
+        $chat = trim($chat);
+        if ($chat === '' || $messageId <= 0) {
+            throw new \InvalidArgumentException('Invalid chat or message ID.');
+        }
+        $madeline = $this->getMadeline();
+        if (!$madeline) {
+            throw new RuntimeException('Madeline not initialized');
+        }
+
+        $message = $this->findMediaMessage($chat, $messageId);
+        $preview = MediaPreview::of($message);
+        if ($preview === null) {
+            throw new \InvalidArgumentException('This media cannot be previewed: download it instead.');
+        }
+        ['name' => $name, 'size' => $size] = self::fileOf($message);
+
+        // With its real MIME type, MadelineProto serves the media inline (images, videos), in a sandbox.
+        $madeline->downloadToBrowser($message, null, $size, $name, $preview['mime']);
+    }
+
+    /**
+     * Download a message's media to a file on the server, for the ZIP of selected media.
+     *
+     * @param (callable(float): void)|null $progress Receives the download progress, from 0 to 100.
+     * @return string The media's file name.
+     * @throws \InvalidArgumentException If inputs are invalid.
+     * @throws RuntimeException If Madeline is not initialized or the message has no media.
+     * @throws Throwable If the download fails.
+     */
+    public function downloadToPath(string $chat, int $messageId, string $path, ?callable $progress = null): string
+    {
+        $chat = trim($chat);
+        if ($chat === '' || $messageId <= 0) {
+            throw new \InvalidArgumentException('Invalid chat or message ID.');
+        }
+        $madeline = $this->getMadeline();
+        if (!$madeline) {
+            throw new RuntimeException('Madeline not initialized');
+        }
+
+        $message = $this->findMediaMessage($chat, $messageId);
+        $madeline->downloadToFile(
+            $message,
+            $path,
+            $progress === null ? null : static function (float $percent) use ($progress): void {
+                $progress($percent);
+            },
+        );
+
+        return self::fileOf($message)['name'] ?? 'file_' . $messageId;
+    }
+
+    /**
+     * File name and size of a message's media, when Telegram gives them.
+     *
+     * @param array<string, mixed> $message
+     * @return array{name: ?string, size: ?int}
+     */
+    private static function fileOf(array $message): array
+    {
+        $media = is_array($message['media'] ?? null) ? $message['media'] : [];
+        if (isset($media['document']) && is_array($media['document'])) {
+            $name = null;
+            foreach ($media['document']['attributes'] ?? [] as $attribute) {
+                if (($attribute['_'] ?? '') === 'documentAttributeFilename') {
+                    $name = (string) $attribute['file_name'];
+                    break;
+                }
+            }
+            return ['name' => $name, 'size' => isset($media['document']['size']) ? (int) $media['document']['size'] : null];
+        }
+        if (isset($media['photo'])) {
+            return ['name' => 'photo_' . (int) ($message['id'] ?? 0) . '.jpg', 'size' => null];
+        }
+
+        return ['name' => null, 'size' => null];
     }
 
     /**
