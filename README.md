@@ -241,6 +241,7 @@ The JSON API is handled in `src/WebController.php`:
 | `GET /api/dialogs?q=&page=&refresh=1` | Conversation directory. |
 | `GET /api/media?chat=&type=&offset=` | Photos and files of a chat; `nextOffset` loads older messages. |
 | `GET /thumbnail`, `GET /download` | Thumbnail images and streamed downloads, opened directly by the browser. |
+| `GET /download-zip?chat=&ids=12,15` | Selected media of a chat as one streamed ZIP archive (at most 100). |
 
 Endpoints that need a login answer `401` without one. `POST` requests must be sent as JSON:
 an HTML form on another site cannot do that, which protects them from cross-site requests.
@@ -255,7 +256,11 @@ already logged in before per-browser sessions continue to use `sessions/web.sess
 Treat all files in `sessions/` as secrets and do not share or expose them.
 Use the manual chat field if a conversation is not listed; public channels and groups can be
 opened by `@username` without joining them. Then browse media by chat/channel,
-filter by type, paginate, and download files. The media list shows only photos and files
+filter by type, paginate, and download files. Tick several media (or all loaded media with the
+header checkbox) and use **Download selected as ZIP** to get them in one archive, up to 100 at a
+time. The server fetches them one by one from Telegram into `downloads/.web-tmp`, adds each to the
+ZIP as it streams to the browser, and deletes it right away; a media that cannot be downloaded is
+listed in an `errors.txt` file inside the archive. The media list shows only photos and files
 (text messages and link previews are skipped), each with its Telegram thumbnail: a blurred
 preview embedded in the message appears at once, then the 320 px thumbnail loads on demand
 and is cached by the browser. Audio and plain files show a type icon instead. Downloads

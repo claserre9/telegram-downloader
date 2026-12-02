@@ -66,7 +66,8 @@ $clientFactory = static function () use ($telegramClientConstructor): WebTelegra
     return $client;
 };
 
-$controller = new WebController($clientFactory(...));
+// Inside downloads/ rather than /tmp, which may be in memory and too small for large videos.
+$controller = new WebController($clientFactory(...), __DIR__ . '/../downloads/.web-tmp');
 
 // JSON API used by the React interface (frontend/).
 $app->get('/api/login', [$controller, 'loginState']);
@@ -82,6 +83,7 @@ $app->any('/api/{path:.*}', static function (Request $request, Response $respons
 // Binary streams, opened directly by the browser (<img src>, download links).
 $app->get('/thumbnail', [$controller, 'thumbnail']);
 $app->get('/download', [$controller, 'download']);
+$app->get('/download-zip', [$controller, 'downloadZip']);
 
 // The React interface: built assets under /build/, index.html for every page.
 $app->get('/{path:.*}', new FrontendAssets(__DIR__ . '/build'));

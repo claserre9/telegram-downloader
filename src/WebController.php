@@ -14,9 +14,11 @@ final class WebController
 
     /**
      * @param Closure(): WebTelegramClient $clientFactory
+     * @param string $temporaryDirectory Where each media of a ZIP download waits until it is added to the archive.
      */
     public function __construct(
-        private readonly Closure $clientFactory
+        private readonly Closure $clientFactory,
+        private readonly string $temporaryDirectory,
     ) {
     }
 
@@ -269,6 +271,32 @@ final class WebController
 
         return BrowserDownload::stream($response, function () use ($chat, $id): void {
             ($this->clientFactory)()->downloadToBrowser($chat, $id);
+        });
+    }
+
+    /** Selected media of a chat as one ZIP archive: GET /download-zip?chat=&ids=12,15,20 */
+    public function downloadZip(Request $request, Response $response): Response
+    {
+        if (!$this->isLoggedIn()) {
+            return $this->redirect($response, '/login');
+        }
+
+        $params = $request->getQueryParams();
+        $chat = is_string($params['chat'] ?? null) ? trim($params['chat']) : '';
+        $ids = ZipDownload::parseIds($params['ids'] ?? null);
+        if ($chat === '' || $ids === null) {
+            $response->getBody()->write(sprintf('Invalid request: give a chat and 1 to %d message IDs.', ZipDownload::MAX_FILES));
+            return $response->withStatus(400)->withHeader('Content-Type', 'text/plain; charset=UTF-8');
+        }
+
+        return BrowserDownload::stream($response, function () use ($chat, $ids): void {
+            $client = ($this->clientFactory)();
+            ZipDownload::send(
+                ZipDownload::archiveName($chat),
+                $ids,
+                static fn (int $id, string $path): string => $client->downloadToPath($chat, $id, $path),
+                $this->temporaryDirectory,
+            );
         });
     }
 

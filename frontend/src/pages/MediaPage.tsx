@@ -5,6 +5,8 @@ import { Layout, useApiError } from '../Layout';
 import { MediaTypeSelect } from './HomePage';
 
 const MEDIA_TYPES: MediaType[] = ['', 'photo', 'video', 'document', 'audio'];
+/** Same limit as ZipDownload::MAX_FILES on the server. */
+const MAX_ZIP_FILES = 100;
 const ICONS: Record<string, string> = { audio: '♪', video: '▶', photo: '🖼' };
 
 export function MediaPage() {
@@ -19,6 +21,7 @@ export function MediaPage() {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const [loaded, setLoaded] = useState(false);
+  const [selected, setSelected] = useState<ReadonlySet<number>>(new Set());
   // Ignores the answer of a request made for another chat or type.
   const latestRequest = useRef(0);
 
@@ -57,6 +60,7 @@ export function MediaPage() {
     setNextOffset(null);
     setError('');
     setLoaded(false);
+    setSelected(new Set());
     void load();
   }, [load]);
 
@@ -101,7 +105,10 @@ export function MediaPage() {
                 {nextOffset !== null ? 'No photos or files in these messages.' : 'No photos or files found.'}
               </p>
             ) : (
-              <MediaTable items={items} />
+              <>
+                <SelectionBar chat={chat} items={items} selected={selected} onChange={setSelected} />
+                <MediaTable items={items} selected={selected} onChange={setSelected} />
+              </>
             )}
 
             {loaded && nextOffset !== null && (
@@ -118,11 +125,74 @@ export function MediaPage() {
   );
 }
 
-function MediaTable({ items }: { items: MediaItem[] }) {
+interface SelectionProps {
+  items: MediaItem[];
+  selected: ReadonlySet<number>;
+  onChange: (selected: ReadonlySet<number>) => void;
+}
+
+/** Number of selected media and the button that downloads them as one ZIP file. */
+function SelectionBar({ chat, items, selected, onChange }: SelectionProps & { chat: string }) {
+  // Newest first, like the table.
+  const ids = items.filter((item) => selected.has(item.id)).map((item) => item.id);
+  const tooMany = ids.length > MAX_ZIP_FILES;
+  const zipUrl = `/download-zip?${new URLSearchParams({ chat, ids: ids.join(',') }).toString()}`;
+
+  return (
+    <div className="selection-bar" role="region" aria-label="Selection">
+      <span role="status">
+        {ids.length === 0 ? 'Select media to download several at once.' : `${ids.length} selected`}
+      </span>
+      {ids.length > 0 && (
+        <>
+          <button type="button" className="link-button" onClick={() => onChange(new Set())}>
+            Clear selection
+          </button>
+          {tooMany ? (
+            <span className="error-text">At most {MAX_ZIP_FILES} media per ZIP file.</span>
+          ) : (
+            // A plain link: the browser streams the archive to disk instead of holding it in memory.
+            <a className="button" href={zipUrl}>
+              Download selected as ZIP
+            </a>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
+function MediaTable({ items, selected, onChange }: SelectionProps) {
+  const selectedCount = items.filter((item) => selected.has(item.id)).length;
+  const allSelected = items.length > 0 && selectedCount === items.length;
+
+  const toggle = (id: number) => {
+    const next = new Set(selected);
+    if (next.has(id)) {
+      next.delete(id);
+    } else {
+      next.add(id);
+    }
+    onChange(next);
+  };
+
   return (
     <table className="media-table">
       <thead>
         <tr>
+          <th scope="col" className="media-select-col">
+            <input
+              type="checkbox"
+              aria-label={allSelected ? 'Unselect all media' : 'Select all media'}
+              checked={allSelected}
+              ref={(checkbox) => {
+                if (checkbox !== null) {
+                  checkbox.indeterminate = selectedCount > 0 && !allSelected;
+                }
+              }}
+              onChange={() => onChange(allSelected ? new Set() : new Set(items.map((item) => item.id)))}
+            />
+          </th>
           <th scope="col" className="media-preview-col">
             Preview
           </th>
@@ -135,7 +205,15 @@ function MediaTable({ items }: { items: MediaItem[] }) {
       </thead>
       <tbody>
         {items.map((item) => (
-          <tr key={item.id}>
+          <tr key={item.id} className={selected.has(item.id) ? 'selected' : undefined}>
+            <td data-label="Select" className="media-select">
+              <input
+                type="checkbox"
+                aria-label={`Select ${item.name}`}
+                checked={selected.has(item.id)}
+                onChange={() => toggle(item.id)}
+              />
+            </td>
             <td data-label="Preview" className="media-preview">
               {item.thumbnailUrl ? (
                 // Downloads are plain links: the browser streams the file instead of holding it in memory.

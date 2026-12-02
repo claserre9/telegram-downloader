@@ -452,6 +452,26 @@ try {
     [$anonymousThumbStatus] = $thumbnailRequest($anonymousSession, '/thumbnail?chat=%40sample%26channel&id=707');
     $assert(str_contains($anonymousThumbStatus, '401'), 'Thumbnails should require a logged-in browser.');
 
+    // Selected media as one ZIP archive.
+    [$zipStatus, $zipHeaders, $zipBody] = $thumbnailRequest($presentationSession, '/download-zip?chat=%40sample%26channel&ids=707,706,999');
+    $assert(str_contains($zipStatus, '200') && ($zipHeaders['content-type'] ?? '') === 'application/zip', 'Selected media should download as a ZIP archive.');
+    $assert(($zipHeaders['content-disposition'] ?? '') === 'attachment; filename="telegram-sample_channel.zip"', 'The archive should be named after the chat.');
+    $zipFile = tempnam(sys_get_temp_dir(), 'dialog-zip-test-');
+    file_put_contents($zipFile, $zipBody);
+    $zip = new ZipArchive();
+    $assert($zip->open($zipFile) === true, 'The downloaded archive should be a valid ZIP file.');
+    // ZipStream replaces characters that Windows does not allow in file names (< > : " | ? *).
+    $assert($zip->getFromName('_video & clip_.mp4') === 'video bytes' && $zip->getFromName('photo_706.jpg') === 'photo bytes', 'The archive should contain each selected media.');
+    $assert(str_contains((string) $zip->getFromName('errors.txt'), 'Message 999: Message has no media payload'), 'A media that cannot be downloaded should be listed in errors.txt.');
+    $zip->close();
+    unlink($zipFile);
+    foreach (['/download-zip?chat=x', '/download-zip?ids=707', '/download-zip?chat=x&ids=abc', '/download-zip?chat=x&ids=' . implode(',', range(1, 101))] as $badZip) {
+        [$badZipStatus] = $thumbnailRequest($presentationSession, $badZip);
+        $assert(str_contains($badZipStatus, '400'), 'An invalid ZIP request should be refused: ' . $badZip);
+    }
+    [$anonymousZipStatus, $anonymousZipHeaders] = $thumbnailRequest($anonymousSession, '/download-zip?chat=x&ids=707');
+    $assert(str_contains($anonymousZipStatus, '302') && ($anonymousZipHeaders['location'] ?? '') === '/login', 'ZIP downloads should require a logged-in browser.');
+
     [$noChatStatus, $noChat] = $apiRequest($presentationSession, '/api/media');
     $assert(str_contains($noChatStatus, '400') && ($noChat['error'] ?? null) === 'No chat selected.', 'A media request without a chat should be rejected.');
     [$anonymousMediaStatus] = $apiRequest($anonymousSession, '/api/media?chat=x');

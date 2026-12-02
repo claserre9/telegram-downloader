@@ -34,6 +34,16 @@ class SimulatedDialogDirectoryWebTelegramClient extends WebTelegramClient
         };
     }
 
+    /** Message 707 is a video, 706 a photo; others fail like a deleted message. */
+    public function downloadToPath(string $chat, int $messageId, string $path): string
+    {
+        return match ($messageId) {
+            707 => (file_put_contents($path, 'video bytes') !== false ? '<video & clip>.mp4' : ''),
+            706 => (file_put_contents($path, 'photo bytes') !== false ? 'photo_706.jpg' : ''),
+            default => throw new RuntimeException('Message has no media payload'),
+        };
+    }
+
     public function getMedia(string $chat, string $type = '', int $offsetId = 0, int $limit = 20): array
     {
         if ($offsetId > 0) {
