@@ -289,15 +289,40 @@ final class WebController
             return $response->withStatus(400)->withHeader('Content-Type', 'text/plain; charset=UTF-8');
         }
 
-        return BrowserDownload::stream($response, function () use ($chat, $ids): void {
+        // The page polls /api/zip-progress with the ID it chose for this download.
+        $progressId = $params['progress'] ?? null;
+        $progress = ZipProgress::isValidId($progressId)
+            ? ZipProgress::start($this->temporaryDirectory, (string) $progressId, session_id() ?: '', count($ids))
+            : null;
+
+        return BrowserDownload::stream($response, function () use ($chat, $ids, $progress): void {
             $client = ($this->clientFactory)();
             ZipDownload::send(
                 ZipDownload::archiveName($chat),
                 $ids,
-                static fn (int $id, string $path): string => $client->downloadToPath($chat, $id, $path),
+                static fn (int $id, string $path, \Closure $onProgress): string => $client->downloadToPath($chat, $id, $path, $onProgress),
                 $this->temporaryDirectory,
+                $progress,
             );
         });
+    }
+
+    /** Progress of a ZIP download started by this browser: GET /api/zip-progress?id= */
+    public function zipProgress(Request $request, Response $response): Response
+    {
+        if (!$this->isLoggedIn()) {
+            return $this->unauthorized($response);
+        }
+        $state = ZipProgress::read(
+            $this->temporaryDirectory,
+            (string) ($request->getQueryParams()['id'] ?? ''),
+            session_id() ?: ''
+        );
+
+        // Not found yet: the download request may not have reached the server.
+        return $state === null
+            ? $this->json($response, ['error' => 'No such download.'], 404)
+            : $this->json($response, $state);
     }
 
     private function isLoggedIn(): bool

@@ -522,3 +522,44 @@ input[type="checkbox"] {
         margin-left: 0;
     }
 }
+
+/* Progress of ZIP downloads. */
+.zip-progress-list {
+    display: grid;
+    gap: 0.5rem;
+    margin-top: 0.75rem;
+}
+
+.zip-progress {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 0.5rem 1rem;
+    padding: 0.75rem 0.9rem;
+    background: #fff;
+    border: 1px solid #c9dced;
+    border-radius: 0.5rem;
+}
+
+.zip-progress-error {
+    background: #fff5f4;
+    border-color: #efc7c3;
+}
+
+.zip-progress-text {
+    display: grid;
+    gap: 0.15rem;
+    min-width: 0;
+}
+
+.zip-progress-text .muted {
+    font-size: 0.875rem;
+}
+
+.zip-progress progress {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    width: 100%;
+    height: 0.6rem;
+    accent-color: #245c9f;
+}

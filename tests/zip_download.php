@@ -5,6 +5,7 @@ declare(strict_types=1);
 require __DIR__ . '/../vendor/autoload.php';
 
 use claserre9\ZipDownload;
+use claserre9\ZipProgress;
 
 $assert = static function (bool $condition, string $message): void {
     if (!$condition) {
@@ -32,11 +33,22 @@ $archive = tempnam(sys_get_temp_dir(), 'zip-download-test-');
 $output = fopen($archive, 'wb');
 $assert($output !== false, 'The test archive should be writable.');
 $seenPaths = [];
+$progressId = bin2hex(random_bytes(16));
+$progress = ZipProgress::start($temporaryDirectory, $progressId, 'session-a', 4);
+$started = ZipProgress::read($temporaryDirectory, $progressId, 'session-a');
+$assert(($started['status'] ?? null) === 'running' && ($started['total'] ?? null) === 4 && ($started['completed'] ?? null) === 0, 'A started download should be running with nothing completed.');
+$midway = null;
 ZipDownload::send(
     'telegram-test.zip',
     [1, 2, 3, 4],
-    static function (int $id, string $path) use (&$seenPaths): string {
+    static function (int $id, string $path, Closure $onProgress) use (&$seenPaths, &$midway, $temporaryDirectory, $progressId): string {
         $seenPaths[] = $path;
+        if ($id === 2) {
+            $onProgress(50.0);
+            usleep(600000); // Past the write throttle, so the next report is written.
+            $onProgress(62.5);
+            $midway = ZipProgress::read($temporaryDirectory, $progressId, 'session-a');
+        }
         if ($id === 3) {
             throw new RuntimeException('Simulated Telegram failure.');
         }
@@ -47,6 +59,7 @@ ZipDownload::send(
         };
     },
     $temporaryDirectory,
+    $progress,
     $output,
 );
 fclose($output);
@@ -66,6 +79,24 @@ $assert($entries['clip.mp4'] === 'media 1' && $entries['clip (2).mp4'] === 'medi
 $assert($entries['.._secret'] === 'media 4', 'File names from Telegram should not leave the archive root.');
 $assert(str_contains($entries['errors.txt'], 'Message 3: Simulated Telegram failure.'), 'A failed media should be listed in errors.txt.');
 $assert(count($seenPaths) === 4 && array_filter($seenPaths, 'file_exists') === [], 'Every temporary media file should be deleted.');
+
+// Progress, as the page polls it.
+$assert(($midway['status'] ?? null) === 'running' && ($midway['completed'] ?? null) === 1, 'Progress should count the media already in the archive.');
+$assert(($midway['current'] ?? null) === ['index' => 2, 'percent' => 62.5], 'Progress should report the media being downloaded and its percentage.');
+$finished = ZipProgress::read($temporaryDirectory, $progressId, 'session-a');
+$assert(($finished['status'] ?? null) === 'done' && ($finished['completed'] ?? null) === 4 && ($finished['failed'] ?? null) === 1 && array_key_exists('current', $finished ?? []) && $finished['current'] === null, 'Finished progress should count every media and the failed one.');
+$assert(ZipProgress::read($temporaryDirectory, $progressId, 'session-b') === null, 'Another browser session must not read the progress.');
+$assert(ZipProgress::read($temporaryDirectory, '../' . $progressId, 'session-a') === null && !ZipProgress::isValidId('ABC'), 'Only well-formed progress IDs should be accepted.');
+$assert(ZipProgress::read($temporaryDirectory, bin2hex(random_bytes(16)), 'session-a') === null, 'An unknown download should have no progress.');
+$progressFile = $temporaryDirectory . '/progress-' . $progressId . '.json';
+$assert(!str_contains((string) file_get_contents($progressFile), 'session-a'), 'The session ID itself should not be stored.');
+
+// Old progress files are removed when a new download starts.
+touch($progressFile, time() - 7200);
+ZipProgress::start($temporaryDirectory, $newId = bin2hex(random_bytes(16)), 'session-a', 1);
+$assert(!is_file($progressFile), 'Progress files older than an hour should be deleted.');
+unlink($temporaryDirectory . '/progress-' . $newId . '.json');
+
 $assert(is_dir($temporaryDirectory) && scandir($temporaryDirectory) === ['.', '..'], 'The temporary directory should be left empty.');
 rmdir($temporaryDirectory);
 

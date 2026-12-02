@@ -453,7 +453,8 @@ try {
     $assert(str_contains($anonymousThumbStatus, '401'), 'Thumbnails should require a logged-in browser.');
 
     // Selected media as one ZIP archive.
-    [$zipStatus, $zipHeaders, $zipBody] = $thumbnailRequest($presentationSession, '/download-zip?chat=%40sample%26channel&ids=707,706,999');
+    $progressId = bin2hex(random_bytes(16));
+    [$zipStatus, $zipHeaders, $zipBody] = $thumbnailRequest($presentationSession, '/download-zip?chat=%40sample%26channel&ids=707,706,999&progress=' . $progressId);
     $assert(str_contains($zipStatus, '200') && ($zipHeaders['content-type'] ?? '') === 'application/zip', 'Selected media should download as a ZIP archive.');
     $assert(($zipHeaders['content-disposition'] ?? '') === 'attachment; filename="telegram-sample_channel.zip"', 'The archive should be named after the chat.');
     $zipFile = tempnam(sys_get_temp_dir(), 'dialog-zip-test-');
@@ -465,6 +466,15 @@ try {
     $assert(str_contains((string) $zip->getFromName('errors.txt'), 'Message 999: Message has no media payload'), 'A media that cannot be downloaded should be listed in errors.txt.');
     $zip->close();
     unlink($zipFile);
+    [$progressStatus, $progressState] = $apiRequest($presentationSession, '/api/zip-progress?id=' . $progressId);
+    $assert(str_contains($progressStatus, '200') && ($progressState['status'] ?? null) === 'done', 'The page should see that the ZIP download finished.');
+    $assert(($progressState['total'] ?? null) === 3 && ($progressState['completed'] ?? null) === 3 && ($progressState['failed'] ?? null) === 1, 'The progress should count every media and the failed one.');
+    [$otherProgressStatus] = $apiRequest($seedSession([]), '/api/zip-progress?id=' . $progressId);
+    $assert(str_contains($otherProgressStatus, '404'), 'Another browser must not see the progress of this download.');
+    [$anonymousProgressStatus] = $apiRequest($anonymousSession, '/api/zip-progress?id=' . $progressId);
+    $assert(str_contains($anonymousProgressStatus, '401'), 'Progress should require a logged-in browser.');
+    @unlink(dirname(__DIR__) . '/downloads/.web-tmp/progress-' . $progressId . '.json');
+
     foreach (['/download-zip?chat=x', '/download-zip?ids=707', '/download-zip?chat=x&ids=abc', '/download-zip?chat=x&ids=' . implode(',', range(1, 101))] as $badZip) {
         [$badZipStatus] = $thumbnailRequest($presentationSession, $badZip);
         $assert(str_contains($badZipStatus, '400'), 'An invalid ZIP request should be refused: ' . $badZip);

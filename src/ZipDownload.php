@@ -56,11 +56,18 @@ final class ZipDownload
      * Sends the HTTP headers then the archive to PHP output.
      *
      * @param list<int> $ids
-     * @param Closure(int, string): string $download Downloads a message's media to the given path and returns its file name.
+     * @param Closure(int, string, Closure(float): void): string $download Downloads a message's media to the
+     *     given path, reporting its progress from 0 to 100, and returns its file name.
      * @param resource|null $output Where the archive is written (default: PHP output).
      */
-    public static function send(string $archiveName, array $ids, Closure $download, string $temporaryDirectory, $output = null): void
-    {
+    public static function send(
+        string $archiveName,
+        array $ids,
+        Closure $download,
+        string $temporaryDirectory,
+        ?ZipProgress $progress = null,
+        $output = null,
+    ): void {
         if (!is_dir($temporaryDirectory) && !mkdir($temporaryDirectory, 0700, true) && !is_dir($temporaryDirectory)) {
             throw new \RuntimeException('Cannot create the temporary download directory.');
         }
@@ -84,45 +91,61 @@ final class ZipDownload
             flushOutput: $sendHeaders,
         );
 
-        // PHP stops the script when the browser cancels the download: delete the media being fetched.
+        // PHP stops the script when the browser cancels the download: delete the media being
+        // fetched, and tell the page the download stopped.
         /** @var string|false|null $file */
         $file = null;
-        register_shutdown_function(static function () use (&$file): void {
+        register_shutdown_function(static function () use (&$file, $progress): void {
             if (is_string($file) && is_file($file)) {
                 unlink($file);
             }
+            $progress?->finish('cancelled');
         });
 
-        $used = [];
-        $errors = [];
-        foreach ($ids as $id) {
-            if ($sendHeaders && connection_aborted() === 1) {
-                return;
-            }
-            $file = tempnam($temporaryDirectory, 'tg-zip-');
-            if ($file === false) {
-                throw new \RuntimeException('Cannot create a temporary file for the download.');
-            }
-            try {
-                $name = self::uniqueName(MediaDownloader::safeFileName($download($id, $file)), $used);
-                $zip->addFileFromPath(fileName: $name, path: $file);
-            } catch (Throwable $e) {
-                $errors[] = "Message $id: " . $e->getMessage();
-            } finally {
-                if (is_file($file)) {
-                    unlink($file);
+        try {
+            $used = [];
+            $errors = [];
+            $onProgress = static function (float $percent) use ($progress): void {
+                $progress?->fileProgress($percent);
+            };
+            foreach ($ids as $index => $id) {
+                if ($sendHeaders && connection_aborted() === 1) {
+                    $progress?->finish('cancelled');
+                    return;
                 }
-                $file = null;
+                $file = tempnam($temporaryDirectory, 'tg-zip-');
+                if ($file === false) {
+                    throw new \RuntimeException('Cannot create a temporary file for the download.');
+                }
+                $progress?->fileStarted($index + 1);
+                $succeeded = false;
+                try {
+                    $name = self::uniqueName(MediaDownloader::safeFileName($download($id, $file, $onProgress)), $used);
+                    $zip->addFileFromPath(fileName: $name, path: $file);
+                    $succeeded = true;
+                } catch (Throwable $e) {
+                    $errors[] = "Message $id: " . $e->getMessage();
+                } finally {
+                    if (is_file($file)) {
+                        unlink($file);
+                    }
+                    $file = null;
+                    $progress?->fileFinished($succeeded);
+                }
             }
-        }
 
-        if ($errors !== []) {
-            $zip->addFile(
-                fileName: self::uniqueName('errors.txt', $used),
-                data: "These media could not be downloaded:\n" . implode("\n", $errors) . "\n",
-            );
+            if ($errors !== []) {
+                $zip->addFile(
+                    fileName: self::uniqueName('errors.txt', $used),
+                    data: "These media could not be downloaded:\n" . implode("\n", $errors) . "\n",
+                );
+            }
+            $zip->finish();
+            $progress?->finish('done');
+        } catch (Throwable $e) {
+            $progress?->finish('failed', $e->getMessage());
+            throw $e;
         }
-        $zip->finish();
     }
 
     /**

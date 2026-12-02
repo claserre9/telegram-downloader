@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
-import { api, type MediaItem, type MediaType } from '../api';
+import { api, newProgressId, zipDownloadUrl, type MediaItem, type MediaType } from '../api';
 import { Layout, useApiError } from '../Layout';
 import { MediaTypeSelect } from './HomePage';
+import { ZipDownloadProgress, type ZipJob } from './ZipDownloadProgress';
 
 const MEDIA_TYPES: MediaType[] = ['', 'photo', 'video', 'document', 'audio'];
 /** Same limit as ZipDownload::MAX_FILES on the server. */
@@ -22,6 +23,7 @@ export function MediaPage() {
   const [loading, setLoading] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [selected, setSelected] = useState<ReadonlySet<number>>(new Set());
+  const [zipJobs, setZipJobs] = useState<ZipJob[]>([]);
   // Ignores the answer of a request made for another chat or type.
   const latestRequest = useRef(0);
 
@@ -106,7 +108,27 @@ export function MediaPage() {
               </p>
             ) : (
               <>
-                <SelectionBar chat={chat} items={items} selected={selected} onChange={setSelected} />
+                <SelectionBar
+                  chat={chat}
+                  items={items}
+                  selected={selected}
+                  onChange={setSelected}
+                  onDownload={(job) => {
+                    setZipJobs((jobs) => [job, ...jobs]);
+                    setSelected(new Set());
+                  }}
+                />
+                {zipJobs.length > 0 && (
+                  <div className="zip-progress-list" aria-live="polite">
+                    {zipJobs.map((job) => (
+                      <ZipDownloadProgress
+                        key={job.id}
+                        job={job}
+                        onDismiss={() => setZipJobs((jobs) => jobs.filter((other) => other.id !== job.id))}
+                      />
+                    ))}
+                  </div>
+                )}
                 <MediaTable items={items} selected={selected} onChange={setSelected} />
               </>
             )}
@@ -132,11 +154,19 @@ interface SelectionProps {
 }
 
 /** Number of selected media and the button that downloads them as one ZIP file. */
-function SelectionBar({ chat, items, selected, onChange }: SelectionProps & { chat: string }) {
+function SelectionBar({
+  chat,
+  items,
+  selected,
+  onChange,
+  onDownload,
+}: SelectionProps & { chat: string; onDownload: (job: ZipJob) => void }) {
   // Newest first, like the table.
-  const ids = items.filter((item) => selected.has(item.id)).map((item) => item.id);
+  const chosen = items.filter((item) => selected.has(item.id));
+  const ids = chosen.map((item) => item.id);
   const tooMany = ids.length > MAX_ZIP_FILES;
-  const zipUrl = `/download-zip?${new URLSearchParams({ chat, ids: ids.join(',') }).toString()}`;
+  // Chosen before the click, so the link already carries it when the browser follows it.
+  const [progressId, setProgressId] = useState(newProgressId);
 
   return (
     <div className="selection-bar" role="region" aria-label="Selection">
@@ -152,7 +182,14 @@ function SelectionBar({ chat, items, selected, onChange }: SelectionProps & { ch
             <span className="error-text">At most {MAX_ZIP_FILES} media per ZIP file.</span>
           ) : (
             // A plain link: the browser streams the archive to disk instead of holding it in memory.
-            <a className="button" href={zipUrl}>
+            <a
+              className="button"
+              href={zipDownloadUrl(chat, ids, progressId)}
+              onClick={() => {
+                onDownload({ id: progressId, names: chosen.map((item) => item.name) });
+                setProgressId(newProgressId());
+              }}
+            >
               Download selected as ZIP
             </a>
           )}

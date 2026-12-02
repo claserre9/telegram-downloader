@@ -266,12 +266,13 @@ class WebTelegramClient extends TelegramClient
     /**
      * Download a message's media to a file on the server, for the ZIP of selected media.
      *
+     * @param (callable(float): void)|null $progress Receives the download progress, from 0 to 100.
      * @return string The media's file name.
      * @throws \InvalidArgumentException If inputs are invalid.
      * @throws RuntimeException If Madeline is not initialized or the message has no media.
      * @throws Throwable If the download fails.
      */
-    public function downloadToPath(string $chat, int $messageId, string $path): string
+    public function downloadToPath(string $chat, int $messageId, string $path, ?callable $progress = null): string
     {
         $chat = trim($chat);
         if ($chat === '' || $messageId <= 0) {
@@ -283,7 +284,13 @@ class WebTelegramClient extends TelegramClient
         }
 
         $message = $this->findMediaMessage($chat, $messageId);
-        $madeline->downloadToFile($message, $path);
+        $madeline->downloadToFile(
+            $message,
+            $path,
+            $progress === null ? null : static function (float $percent) use ($progress): void {
+                $progress($percent);
+            },
+        );
 
         return self::fileOf($message)['name'] ?? 'file_' . $messageId;
     }

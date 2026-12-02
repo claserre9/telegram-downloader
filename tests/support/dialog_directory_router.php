@@ -35,7 +35,7 @@ class SimulatedDialogDirectoryWebTelegramClient extends WebTelegramClient
     }
 
     /** Message 707 is a video, 706 a photo; others fail like a deleted message. */
-    public function downloadToPath(string $chat, int $messageId, string $path): string
+    public function downloadToPath(string $chat, int $messageId, string $path, ?callable $progress = null): string
     {
         return match ($messageId) {
             707 => (file_put_contents($path, 'video bytes') !== false ? '<video & clip>.mp4' : ''),

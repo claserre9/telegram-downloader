@@ -75,6 +75,7 @@ $app->post('/api/login/password', [$controller, 'loginPassword']);
 $app->post('/api/logout', [$controller, 'logout']);
 $app->get('/api/dialogs', [$controller, 'dialogs']);
 $app->get('/api/media', [$controller, 'media']);
+$app->get('/api/zip-progress', [$controller, 'zipProgress']);
 $app->any('/api/{path:.*}', static function (Request $request, Response $response): Response {
     $response->getBody()->write('{"error":"Not found."}');
     return $response->withStatus(404)->withHeader('Content-Type', 'application/json; charset=UTF-8');
