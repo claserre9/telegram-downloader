@@ -198,34 +198,54 @@ You can pass credentials directly with `TELEGRAM_CHANNEL=channel TELEGRAM_API_HA
 
 If you set `variables_order = "EGPCS"` in `/etc/php/php.ini` (`E` is required for ENV).
 
-## Web Interface (Slim v4 and Twig)
-The lightweight web UI runs on [Slim v4](https://www.slimframework.com/) with [Twig](https://twig.symfony.com/) templates.
-Run the built-in server with the Slim front controller:
+## Web Interface (React and Slim v4)
+The web UI is a [React](https://react.dev/) app (in `frontend/`, built with [Vite](https://vite.dev/))
+talking to a JSON API served by [Slim v4](https://www.slimframework.com/). Docker builds both;
+to run it without Docker you also need Node.js 20 or later. Build the interface once (and again
+after each update), then start the PHP server:
 
 ```bash
+npm --prefix frontend ci
+npm --prefix frontend run build
 composer serve
 ```
 
-This runs `php -S localhost:8000 -t public public/index.php` with `PHP_CLI_SERVER_WORKERS=4`.
-The built-in server otherwise handles one request at a time, so a long download would block
-every other page until it finishes. To start it by hand on another port:
+`composer serve` runs `php -S localhost:8888 -t public public/index.php` with
+`PHP_CLI_SERVER_WORKERS=4`. The built-in server otherwise handles one request at a time, so a
+long download would block every other page until it finishes.
+
+To work on the interface, keep `composer serve` running and start the Vite dev server in another
+terminal. It reloads the page on every change and passes API calls, thumbnails and downloads to
+the PHP server (set `BACKEND_URL` if it does not listen on `http://localhost:8888`):
 
 ```bash
-PHP_CLI_SERVER_WORKERS=4 php -S localhost:8888 -t public public/index.php
+npm --prefix frontend run dev   # then open http://localhost:5173
 ```
 
-Visit `http://localhost:8000` and log in by QR code: open Telegram on your phone, go to
+Visit `http://localhost:8888` and log in by QR code: open Telegram on your phone, go to
 **Settings → Devices → Link Desktop Device**, and scan the code shown on the page. The page
-refreshes automatically and renews the code when it expires. Accounts with two-step
-verification then enter their password on a separate step. Phone-number login codes are not
-supported, because Telegram often does not deliver them to third-party apps.
+checks every few seconds whether the code was scanned, and shows a new code when it expires.
+Accounts with two-step verification then enter their password on a separate step. Phone-number
+login codes are not supported, because Telegram often does not deliver them to third-party apps.
 Then search and paginate through conversations, groups and channels from the account. The
 conversation list includes archived chats, is cached in the web session while navigating,
 and can be refreshed explicitly; the first load may take longer for accounts with many chats.
-HTTP actions and presentation data are handled in `src/WebController.php`; the shared page
-layout and individual login, conversation, and media views live in `templates/`. Twig's HTML
-auto-escaping is enabled for rendered values. `public/index.php` is kept as the Slim front
-controller for dependency setup, route registration, static CSS, and streamed downloads.
+
+The JSON API is handled in `src/WebController.php`:
+
+| Route | Purpose |
+|---|---|
+| `GET /api/login` | Login state: `qr` (with the code as an image), `password`, `reconnecting` or `logged_in`. Polled by the login page. |
+| `POST /api/login/password` | Two-step verification password, as `{"password": "…"}`. |
+| `POST /api/logout` | Logs out of Telegram and of the browser session. |
+| `GET /api/dialogs?q=&page=&refresh=1` | Conversation directory. |
+| `GET /api/media?chat=&type=&offset=` | Photos and files of a chat; `nextOffset` loads older messages. |
+| `GET /thumbnail`, `GET /download` | Thumbnail images and streamed downloads, opened directly by the browser. |
+
+Endpoints that need a login answer `401` without one. `POST` requests must be sent as JSON:
+an HTML form on another site cannot do that, which protects them from cross-site requests.
+`public/index.php` registers the routes and serves the built interface from `public/build`:
+every other page returns its `index.html`, and React shows the right screen.
 Each browser uses its own MadelineProto session in `sessions/`. A `tg_session` cookie (HttpOnly,
 30 days, renewed on every visit) links the browser to that session, so the login survives a
 browser or server restart and the expiry of the PHP session; it is only trusted while the

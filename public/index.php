@@ -8,9 +8,8 @@ use Psr\Http\Message\ResponseInterface as Response;
 use Slim\Factory\AppFactory;
 use Slim\Factory\ServerRequestCreatorFactory;
 use Slim\ResponseEmitter;
-use Twig\Environment;
-use Twig\Loader\FilesystemLoader;
 use claserre9\BrowserDownload;
+use claserre9\FrontendAssets;
 use claserre9\WebController;
 use claserre9\WebTelegramClient;
 
@@ -18,8 +17,10 @@ require __DIR__ . '/../vendor/autoload.php';
 
 if (PHP_SAPI === 'cli-server') {
     $url = parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH);
+    // Let the built-in server send files of public/ itself, but only when public/ is its document
+    // root: otherwise it would look for them elsewhere. FrontendAssets serves them in that case.
     $file = __DIR__ . $url;
-    if ($url !== '/style.css' && is_file($file)) {
+    if (realpath((string) ($_SERVER['DOCUMENT_ROOT'] ?? '')) === realpath(__DIR__) && is_file($file)) {
         return false;
     }
 }
@@ -39,23 +40,6 @@ $app = AppFactory::create();
 $app->addRoutingMiddleware();
 $app->addBodyParsingMiddleware();
 $app->addErrorMiddleware(true, true, true);
-
-$app->get('/style.css', static function (Request $request, Response $response): Response {
-    $css = file_get_contents(__DIR__ . '/style.css');
-    if ($css === false) {
-        return $response->withStatus(404);
-    }
-
-    $response = $response
-        ->withHeader('Content-Type', 'text/css; charset=UTF-8')
-        ->withHeader('Content-Length', (string) strlen($css));
-
-    if ($request->getMethod() !== 'HEAD') {
-        $response->getBody()->write($css);
-    }
-
-    return $response;
-});
 
 $telegramClientConstructor = $GLOBALS['telegramWebClientConstructor'] ?? static function (int $apiId, string $apiHash, string $sessionPath): WebTelegramClient {
     return new WebTelegramClient($apiId, $apiHash, $sessionPath);
@@ -82,17 +66,25 @@ $clientFactory = static function () use ($telegramClientConstructor): WebTelegra
     return $client;
 };
 
-$twig = new Environment(new FilesystemLoader(__DIR__ . '/../templates'), [
-    'autoescape' => 'html',
-]);
-$controller = new WebController($twig, $clientFactory(...));
+$controller = new WebController($clientFactory(...));
 
-$app->get('/', [$controller, 'home']);
-$app->map(['GET', 'POST'], '/login', [$controller, 'login']);
-$app->get('/logout', [$controller, 'logout']);
-$app->get('/media', [$controller, 'media']);
+// JSON API used by the React interface (frontend/).
+$app->get('/api/login', [$controller, 'loginState']);
+$app->post('/api/login/password', [$controller, 'loginPassword']);
+$app->post('/api/logout', [$controller, 'logout']);
+$app->get('/api/dialogs', [$controller, 'dialogs']);
+$app->get('/api/media', [$controller, 'media']);
+$app->any('/api/{path:.*}', static function (Request $request, Response $response): Response {
+    $response->getBody()->write('{"error":"Not found."}');
+    return $response->withStatus(404)->withHeader('Content-Type', 'application/json; charset=UTF-8');
+});
+
+// Binary streams, opened directly by the browser (<img src>, download links).
 $app->get('/thumbnail', [$controller, 'thumbnail']);
 $app->get('/download', [$controller, 'download']);
+
+// The React interface: built assets under /build/, index.html for every page.
+$app->get('/{path:.*}', new FrontendAssets(__DIR__ . '/build'));
 
 $request = ServerRequestCreatorFactory::create()->createServerRequestFromGlobals();
 $response = $app->handle($request);

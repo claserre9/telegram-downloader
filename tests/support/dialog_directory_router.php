@@ -81,4 +81,5 @@ $GLOBALS['telegramWebClientConstructor'] = static function (int $apiId, string $
     return new SimulatedDialogDirectoryWebTelegramClient($apiId, $apiHash, $sessionPath);
 };
 
-require dirname(__DIR__, 2) . '/public/index.php';
+// Pass on index.php's "return false", which asks the built-in server to send a static file.
+return require dirname(__DIR__, 2) . '/public/index.php';

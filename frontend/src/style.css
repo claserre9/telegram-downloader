@@ -417,3 +417,42 @@ a:hover {
     border: 1px solid #e3e6e8;
     border-radius: 0.5rem;
 }
+
+/* Buttons that act like links (logout, refresh, older messages). */
+.link-button {
+    justify-self: auto;
+    padding: 0;
+    color: #245c9f;
+    background: none;
+    border: 0;
+    font-weight: inherit;
+    text-decoration: underline;
+    text-decoration-thickness: 1px;
+    text-underline-offset: 0.15em;
+}
+
+.link-button:hover {
+    color: #194879;
+    background: none;
+}
+
+.link-button:disabled {
+    color: #626b74;
+    cursor: progress;
+}
+
+.media-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: end;
+    gap: 1rem;
+}
+
+.media-toolbar h2 {
+    margin: 0;
+}
+
+.media-toolbar label {
+    min-width: 10rem;
+}

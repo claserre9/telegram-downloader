@@ -7,7 +7,6 @@ namespace claserre9;
 use Closure;
 use Psr\Http\Message\ResponseInterface as Response;
 use Psr\Http\Message\ServerRequestInterface as Request;
-use Twig\Environment;
 
 final class WebController
 {
@@ -17,15 +16,15 @@ final class WebController
      * @param Closure(): WebTelegramClient $clientFactory
      */
     public function __construct(
-        private readonly Environment $twig,
         private readonly Closure $clientFactory
     ) {
     }
 
-    public function home(Request $request, Response $response): Response
+    /** Conversation directory: GET /api/dialogs?q=&page=&refresh=1 */
+    public function dialogs(Request $request, Response $response): Response
     {
         if (!$this->isLoggedIn()) {
-            return $this->redirect($response, '/login');
+            return $this->unauthorized($response);
         }
 
         $params = $request->getQueryParams();
@@ -51,89 +50,102 @@ final class WebController
 
         $dialogs = is_array($_SESSION['dialogs'] ?? null) ? $_SESSION['dialogs'] : [];
         $directory = DialogDirectory::filterAndPaginate($dialogs, $query, $page);
-        foreach ($directory['items'] as &$dialog) {
-            $dialog['mediaUrl'] = '/media?chat=' . rawurlencode((string) $dialog['id']);
+        $items = [];
+        foreach ($directory['items'] as $dialog) {
+            $items[] = [
+                // Numeric IDs are sent as strings: channel IDs do not all fit in a JavaScript number.
+                'id' => (string) $dialog['id'],
+                'name' => (string) $dialog['name'],
+                'type' => (string) $dialog['type'],
+                'username' => (string) ($dialog['username'] ?? ''),
+            ];
         }
-        unset($dialog);
 
-        $querySuffix = $query !== '' ? '&q=' . rawurlencode($query) : '';
-        $directory['previousUrl'] = $directory['page'] > 1
-            ? '/?page=' . ($directory['page'] - 1) . $querySuffix
-            : null;
-        $directory['nextUrl'] = $directory['page'] < $directory['pages']
-            ? '/?page=' . ($directory['page'] + 1) . $querySuffix
-            : null;
-
-        return $this->render($response, 'home.html.twig', [
-            'title' => 'Telegram Media Downloader',
+        return $this->json($response, [
             'query' => $query,
             'error' => $error,
-            'directory' => $directory,
-            'refreshUrl' => '/?refresh=1' . ($query !== '' ? '&q=' . rawurlencode($query) : ''),
+            'items' => $items,
+            'total' => $directory['total'],
+            'page' => $directory['page'],
+            'pages' => $directory['pages'],
         ]);
     }
 
-    public function login(Request $request, Response $response): Response
+    /**
+     * Login state, polled by the login page: GET /api/login.
+     * Status is logged_in, qr (scan the code), password (two-step verification) or reconnecting.
+     */
+    public function loginState(Request $request, Response $response): Response
     {
-        if ($request->getMethod() === 'GET' && $this->isLoggedIn()) {
-            return $this->redirect($response, '/');
+        if ($this->isLoggedIn()) {
+            return $this->json($response, ['status' => 'logged_in']);
         }
 
         // QR code is the only login method; the password step follows a scan on accounts with 2FA.
         // A browser whose Telegram session could not be checked yet is never shown a QR code:
         // the page retries the check instead, so a temporary failure does not ask for a new login.
-        $step = match (true) {
-            ($_SESSION['telegram_session_restored'] ?? false) === true => 'reconnecting',
-            ($_SESSION['step'] ?? null) === 'password' => 'password',
-            default => 'qr',
-        };
-        $message = '';
-
-        if ($step === 'password' && $request->getMethod() === 'POST') {
-            $data = (array) $request->getParsedBody();
-            try {
-                if (!is_string($data['password'] ?? null)) {
-                    throw new \InvalidArgumentException('Password must be text.');
-                }
-                ($this->clientFactory)()->completePassword($data['password']);
-                $this->completeLogin();
-                return $this->redirect($response, '/');
-            } catch (\Throwable $e) {
-                $message = 'Login error: ' . $e->getMessage();
-            }
+        if (($_SESSION['telegram_session_restored'] ?? false) === true) {
+            return $this->json($response, ['status' => 'reconnecting']);
+        }
+        if (($_SESSION['step'] ?? null) === 'password') {
+            return $this->json($response, ['status' => 'password']);
         }
 
-        $qrImage = '';
-        $qrExpiresIn = 0;
-        if ($step === 'qr') {
-            try {
-                $qr = ($this->clientFactory)()->qrLogin();
-                if ($qr['status'] === 'logged_in') {
-                    $this->completeLogin();
-                    return $this->redirect($response, '/');
-                }
-                if ($qr['status'] === 'password') {
-                    $_SESSION['step'] = 'password';
-                    return $this->redirect($response, '/login');
-                }
-                $qrImage = 'data:image/svg+xml;base64,' . base64_encode($qr['svg']);
-                $qrExpiresIn = $qr['expires_in'];
-            } catch (\Throwable $e) {
-                $message = 'QR login error: ' . $e->getMessage();
-            }
+        try {
+            $qr = ($this->clientFactory)()->qrLogin();
+        } catch (\Throwable $e) {
+            return $this->json($response, ['status' => 'qr', 'error' => 'QR login error: ' . $e->getMessage()]);
+        }
+        if ($qr['status'] === 'logged_in') {
+            $this->completeLogin();
+            return $this->json($response, ['status' => 'logged_in']);
+        }
+        if ($qr['status'] === 'password') {
+            $_SESSION['step'] = 'password';
+            return $this->json($response, ['status' => 'password']);
         }
 
-        return $this->render($response, 'login.html.twig', [
-            'title' => 'Login to Telegram',
-            'step' => $step,
-            'message' => $message,
-            'qrImage' => $qrImage,
-            'qrExpiresIn' => $qrExpiresIn,
+        return $this->json($response, [
+            'status' => 'qr',
+            'qrImage' => 'data:image/svg+xml;base64,' . base64_encode($qr['svg']),
+            'expiresIn' => $qr['expires_in'],
         ]);
     }
 
+    /** Two-step verification after a QR scan: POST /api/login/password {"password": "..."} */
+    public function loginPassword(Request $request, Response $response): Response
+    {
+        $data = $this->jsonBody($request);
+        if ($data === null) {
+            return $this->json($response, ['error' => 'Expected a JSON request.'], 415);
+        }
+        if ($this->isLoggedIn()) {
+            return $this->json($response, ['status' => 'logged_in']);
+        }
+        if (($_SESSION['step'] ?? null) !== 'password') {
+            return $this->json($response, ['status' => 'qr', 'error' => 'No password is expected: scan the QR code first.'], 409);
+        }
+
+        try {
+            if (!is_string($data['password'] ?? null)) {
+                throw new \InvalidArgumentException('Password must be text.');
+            }
+            ($this->clientFactory)()->completePassword($data['password']);
+        } catch (\Throwable $e) {
+            return $this->json($response, ['status' => 'password', 'error' => 'Login error: ' . $e->getMessage()], 422);
+        }
+        $this->completeLogin();
+
+        return $this->json($response, ['status' => 'logged_in']);
+    }
+
+    /** POST /api/logout */
     public function logout(Request $request, Response $response): Response
     {
+        if ($this->jsonBody($request) === null) {
+            return $this->json($response, ['error' => 'Expected a JSON request.'], 415);
+        }
+
         $hasTelegramSession = TelegramSessionPath::idFrom($_SESSION) !== null
             || ($_SESSION['logged_in'] ?? false) === true;
         if ($hasTelegramSession) {
@@ -149,111 +161,55 @@ final class WebController
         $_SESSION = [];
         session_destroy();
 
-        return $this->redirect($response, '/login');
+        return $this->json($response, ['status' => 'logged_out']);
     }
 
+    /** Photos and files of a chat, newest first: GET /api/media?chat=&type=&offset= */
     public function media(Request $request, Response $response): Response
     {
         if (!$this->isLoggedIn()) {
-            return $this->redirect($response, '/login');
+            return $this->unauthorized($response);
         }
 
         $params = $request->getQueryParams();
-        $chat = is_string($params['chat'] ?? null) ? $params['chat'] : '';
-        $type = is_string($params['type'] ?? null) ? $params['type'] : '';
+        $chat = is_string($params['chat'] ?? null) ? trim($params['chat']) : '';
+        $type = is_string($params['type'] ?? null) && in_array($params['type'], MediaType::FILTERS, true) ? $params['type'] : '';
         $offsetId = isset($params['offset']) ? (int) $params['offset'] : 0;
+        if ($chat === '') {
+            return $this->json($response, ['error' => 'No chat selected.'], 400);
+        }
+
         $messages = [];
         $nextOffset = 0;
         $error = '';
-
-        if ($chat !== '') {
-            try {
-                $client = ($this->clientFactory)();
-                // Only photos and documents are listed: text, link previews and polls have nothing to download.
-                $page = MediaPage::collect(
-                    static fn (int $offset, int $limit): array => $client->getMedia($chat, $type, $offset, $limit),
-                    in_array($type, MediaType::FILTERS, true) ? $type : '',
-                    max(0, $offsetId),
-                );
-                $messages = $page['messages'];
-                $nextOffset = $page['nextOffset'];
-            } catch (\Throwable $e) {
-                $error = 'Error fetching media: ' . $e->getMessage();
-            }
+        try {
+            $client = ($this->clientFactory)();
+            // Only photos and documents are listed: text, link previews and polls have nothing to download.
+            $page = MediaPage::collect(
+                static fn (int $offset, int $limit): array => $client->getMedia($chat, $type, $offset, $limit),
+                $type,
+                max(0, $offsetId),
+            );
+            $messages = $page['messages'];
+            $nextOffset = $page['nextOffset'];
+        } catch (\Throwable $e) {
+            $error = 'Error fetching media: ' . $e->getMessage();
         }
 
-        $rows = [];
+        $items = [];
         if ($messages !== []) {
             $client = ($this->clientFactory)();
             foreach ($messages as $message) {
-                $media = is_array($message['media'] ?? null) ? $message['media'] : [];
-                $rawType = is_string($media['_'] ?? null) ? $media['_'] : '';
-                $typeDisplay = MediaType::of($message);
-
-                $messageId = (int) ($message['id'] ?? 0);
-                $date = date('Y-m-d H:i:s', (int) ($message['date'] ?? 0));
-                $fileName = 'N/A';
-                $fileSize = 0;
-                if (isset($media['document']) && is_array($media['document'])) {
-                    $document = $media['document'];
-                    $fileSize = (int) ($document['size'] ?? 0);
-                    foreach ($document['attributes'] ?? [] as $attribute) {
-                        if (($attribute['_'] ?? '') === 'documentAttributeFilename') {
-                            $fileName = (string) ($attribute['file_name'] ?? $fileName);
-                            break;
-                        }
-                    }
-                } elseif ($rawType === 'messageMediaPhoto') {
-                    $fileName = 'photo_' . $messageId . '.jpg';
-                    if (isset($media['photo']['sizes']) && is_array($media['photo']['sizes'])) {
-                        $sizes = $media['photo']['sizes'];
-                        $lastSize = end($sizes);
-                        if (is_array($lastSize)) {
-                            $fileSize = (int) ($lastSize['size'] ?? 0);
-                        }
-                    }
-                }
-
-                $thumbnailUrl = MediaThumbnail::pick($message) === null ? null : '/thumbnail?' . http_build_query(
-                    ['chat' => $chat, 'id' => $messageId],
-                    '',
-                    '&',
-                    PHP_QUERY_RFC3986
-                );
-
-                $rows[] = [
-                    'id' => $messageId,
-                    'thumbnailUrl' => $thumbnailUrl,
-                    'placeholder' => MediaThumbnail::placeholder($message),
-                    'date' => $date,
-                    'type' => $typeDisplay,
-                    'name' => $fileName,
-                    'size' => $client->formatSize($fileSize),
-                    'downloadUrl' => '/download?' . http_build_query(
-                        ['chat' => $chat, 'id' => $messageId],
-                        '',
-                        '&',
-                        PHP_QUERY_RFC3986
-                    ),
-                ];
+                $items[] = $this->mediaItem($client, $chat, $message);
             }
         }
 
-        $olderUrl = $nextOffset > 0
-            ? '/media?' . http_build_query(
-                ['chat' => $chat, 'type' => $type, 'offset' => $nextOffset],
-                '',
-                '&',
-                PHP_QUERY_RFC3986
-            )
-            : null;
-
-        return $this->render($response, 'media.html.twig', [
-            'title' => 'Media',
+        return $this->json($response, [
             'chat' => $chat,
+            'type' => $type,
             'error' => $error,
-            'rows' => $rows,
-            'olderUrl' => $olderUrl,
+            'items' => $items,
+            'nextOffset' => $nextOffset > 0 ? $nextOffset : null,
         ]);
     }
 
@@ -343,9 +299,92 @@ final class WebController
         return $authorized;
     }
 
+    /**
+     * @param array<string, mixed> $message
+     * @return array<string, mixed>
+     */
+    private function mediaItem(WebTelegramClient $client, string $chat, array $message): array
+    {
+        $media = is_array($message['media'] ?? null) ? $message['media'] : [];
+        $rawType = is_string($media['_'] ?? null) ? $media['_'] : '';
+        $messageId = (int) ($message['id'] ?? 0);
+        $fileName = 'N/A';
+        $fileSize = 0;
+        if (isset($media['document']) && is_array($media['document'])) {
+            $document = $media['document'];
+            $fileSize = (int) ($document['size'] ?? 0);
+            foreach ($document['attributes'] ?? [] as $attribute) {
+                if (($attribute['_'] ?? '') === 'documentAttributeFilename') {
+                    $fileName = (string) ($attribute['file_name'] ?? $fileName);
+                    break;
+                }
+            }
+        } elseif ($rawType === 'messageMediaPhoto') {
+            $fileName = 'photo_' . $messageId . '.jpg';
+            if (isset($media['photo']['sizes']) && is_array($media['photo']['sizes'])) {
+                $sizes = $media['photo']['sizes'];
+                $lastSize = end($sizes);
+                if (is_array($lastSize)) {
+                    $fileSize = (int) ($lastSize['size'] ?? 0);
+                }
+            }
+        }
+
+        $query = http_build_query(['chat' => $chat, 'id' => $messageId], '', '&', PHP_QUERY_RFC3986);
+
+        return [
+            'id' => $messageId,
+            'thumbnailUrl' => MediaThumbnail::pick($message) === null ? null : '/thumbnail?' . $query,
+            'placeholder' => MediaThumbnail::placeholder($message),
+            'date' => date('Y-m-d H:i:s', (int) ($message['date'] ?? 0)),
+            'type' => MediaType::of($message),
+            'name' => $fileName,
+            'size' => $client->formatSize($fileSize),
+            'downloadUrl' => '/download?' . $query,
+        ];
+    }
+
     private function redirect(Response $response, string $path): Response
     {
         return $response->withHeader('Location', $path)->withStatus(302);
+    }
+
+    private function unauthorized(Response $response): Response
+    {
+        return $this->json($response, ['error' => 'Not logged in.'], 401);
+    }
+
+    /**
+     * The decoded body of a JSON request, or null for any other content type. State-changing
+     * endpoints only accept JSON: a cross-site form cannot send it without a CORS preflight,
+     * which this app never allows.
+     *
+     * @return array<mixed>|null
+     */
+    private function jsonBody(Request $request): ?array
+    {
+        $contentType = strtolower(trim(explode(';', $request->getHeaderLine('Content-Type'))[0]));
+        if ($contentType !== 'application/json') {
+            return null;
+        }
+        $body = $request->getParsedBody();
+
+        return is_array($body) ? $body : [];
+    }
+
+    /** @param array<string, mixed> $data */
+    private function json(Response $response, array $data, int $status = 200): Response
+    {
+        $response->getBody()->write(json_encode(
+            $data,
+            JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE
+        ));
+
+        return $response
+            ->withStatus($status)
+            ->withHeader('Content-Type', 'application/json; charset=UTF-8')
+            ->withHeader('Cache-Control', 'no-store')
+            ->withHeader('X-Content-Type-Options', 'nosniff');
     }
 
     private function completeLogin(): void
@@ -362,13 +401,5 @@ final class WebController
             $_SESSION['login_resend_at'],
             $_SESSION['login_password_step_manual'],
         );
-    }
-
-    /** @param array<string, mixed> $context */
-    private function render(Response $response, string $template, array $context): Response
-    {
-        $response->getBody()->write($this->twig->render($template, $context));
-
-        return $response;
     }
 }

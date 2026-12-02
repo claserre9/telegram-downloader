@@ -1,4 +1,13 @@
 # Telegram Downloader: web interface (default) and command line in one image.
+
+# The React interface is built here; only the result (public/build) goes into the final image.
+FROM node:24-bookworm-slim AS frontend
+WORKDIR /app/frontend
+COPY frontend/package.json frontend/package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY frontend/ ./
+RUN npm run build
+
 FROM php:8.4-cli-bookworm
 
 # gmp and bcmath speed up the Telegram login handshake; pcntl lets Ctrl+C stop the command cleanly.
@@ -21,6 +30,7 @@ COPY --chown=app:app composer.json composer.lock ./
 RUN composer install --no-dev --no-interaction --no-progress --prefer-dist --no-scripts --no-autoloader \
     && rm -rf /root/.composer
 COPY --chown=app:app . .
+COPY --from=frontend --chown=app:app /app/public/build public/build
 RUN composer dump-autoload --no-dev --optimize --classmap-authoritative \
     && mkdir -p sessions downloads \
     && chown -R app:app /app

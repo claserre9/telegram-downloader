@@ -340,10 +340,11 @@ try {
     }
     $assert($ready, 'The HTTP server should accept requests.');
     $context = stream_context_create(['http' => ['ignore_errors' => true, 'timeout' => 5]]);
-    file_get_contents('http://127.0.0.1:' . $port . '/', false, $context);
-    $assert(isset($http_response_header[0]) && str_contains($http_response_header[0], '302'), 'The conversation directory should remain protected from unauthenticated requests.');
+    file_get_contents('http://127.0.0.1:' . $port . '/api/dialogs', false, $context);
+    $assert(isset($http_response_header[0]) && str_contains($http_response_header[0], '401'), 'The conversation directory should remain protected from unauthenticated requests.');
 
-    $homeRequest = static function (string $sessionId, string $path = '/') use ($port): array {
+    /** @return array{0: string, 1: array<string, mixed>, 2: string} status line, decoded JSON, raw body */
+    $apiRequest = static function (string $sessionId, string $path) use ($port): array {
         $context = stream_context_create([
             'http' => [
                 'header' => 'Cookie: ' . session_name() . '=' . $sessionId,
@@ -352,27 +353,30 @@ try {
             ],
         ]);
         $body = file_get_contents('http://127.0.0.1:' . $port . $path, false, $context);
+        $body = $body === false ? '' : $body;
+        $data = json_decode($body, true);
 
-        return [$http_response_header[0] ?? '', $body === false ? '' : $body];
+        return [$http_response_header[0] ?? '', is_array($data) ? $data : [], $body];
     };
+    $names = static fn (array $directory): array => array_column($directory['items'] ?? [], 'name');
 
-    [$emptyCacheStatus, $emptyCacheBody] = $homeRequest($seedSession([], true));
-    $assert(str_contains($emptyCacheStatus, '200'), 'A Telegram loading error should still render the authenticated home page.');
-    $assert(str_contains($emptyCacheBody, 'Error loading conversations:'), 'The home page should report a failed conversation load.');
-    $assert(str_contains($emptyCacheBody, 'Conversation list unavailable'), 'A failed conversation load should not be presented as a successful empty result.');
+    [$emptyCacheStatus, $emptyCache] = $apiRequest($seedSession([], true), '/api/dialogs');
+    $assert(str_contains($emptyCacheStatus, '200'), 'A Telegram loading error should still answer the authenticated directory request.');
+    $assert(str_starts_with($emptyCache['error'] ?? '', 'Error loading conversations:'), 'The directory should report a failed conversation load.');
+    $assert(($emptyCache['total'] ?? null) === 0, 'A failed conversation load should not list conversations.');
 
-    [$cachedStatus, $cachedBody] = $homeRequest($seedSession([
+    [$cachedStatus, $cached] = $apiRequest($seedSession([
         ['id' => -10077, 'name' => 'Previously cached channel', 'type' => 'channel', 'username' => ''],
-    ], true));
-    $assert(str_contains($cachedStatus, '200'), 'The home page should render when a refresh fails but a previous snapshot exists.');
-    $assert(str_contains($cachedBody, 'Previously cached channel'), 'A failed refresh should preserve the previous conversation snapshot.');
-    $assert(str_contains($cachedBody, 'Error loading conversations:'), 'A failed refresh should show its error alongside the previous snapshot.');
+    ], true), '/api/dialogs');
+    $assert(str_contains($cachedStatus, '200'), 'The directory should answer when a refresh fails but a previous snapshot exists.');
+    $assert($names($cached) === ['Previously cached channel'], 'A failed refresh should preserve the previous conversation snapshot.');
+    $assert(str_starts_with($cached['error'] ?? '', 'Error loading conversations:'), 'A failed refresh should report its error alongside the previous snapshot.');
 
-    [$reloadedStatus, $reloadedBody] = $homeRequest($seedSession([]));
+    [$reloadedStatus, $reloaded] = $apiRequest($seedSession([]), '/api/dialogs');
     $assert(str_contains($reloadedStatus, '200'), 'An outdated empty cache should be refreshed successfully.');
-    $assert(str_contains($reloadedBody, 'Reloaded channel'), 'The home page should render conversations returned by the refreshed directory.');
-    $assert(str_contains($reloadedBody, 'href="/media?chat=-1001234567890"'), 'The refreshed channel should link to its media page using the numeric Telegram ID.');
-    $assert(str_contains($reloadedBody, 'name="chat"'), 'The manual conversation form should remain available.');
+    $assert(in_array('Reloaded channel', $names($reloaded), true), 'The directory should list conversations returned by the refreshed directory.');
+    $assert(($reloaded['items'][0]['id'] ?? null) === '-1001234567890', 'Conversation IDs should be sent as strings so large channel IDs survive JavaScript.');
+    $assert(($reloaded['error'] ?? null) === '', 'A successful load should not report an error.');
 
     $presentationDialogs = [];
     for ($index = 1; $index <= 26; $index++) {
@@ -384,45 +388,44 @@ try {
         ];
     }
     $presentationSession = $seedSession($presentationDialogs, false, 3);
-    [$firstPageStatus, $firstPageBody] = $homeRequest($presentationSession, '/?q=Paged');
-    $assert(str_contains($firstPageStatus, '200'), 'A filtered conversation list should render successfully.');
-    $assert(str_contains($firstPageBody, 'Page 1 of 2'), 'The conversation list should show its current page and total pages.');
-    $assert(str_contains($firstPageBody, '&lt;img src=x onerror=alert(1)&gt;'), 'Telegram conversation names should remain HTML-escaped.');
-    $assert(!str_contains($firstPageBody, '<img src=x onerror=alert(1)>'), 'Telegram conversation names should not be rendered as markup.');
-    $assert(str_contains($firstPageBody, '@sample_channel'), 'Conversation usernames should be shown beneath their names.');
-    $assert(str_contains($firstPageBody, 'href="/?page=2&amp;q=Paged"'), 'Pagination should preserve the current search query.');
-    $assert(str_contains($firstPageBody, 'href="/?refresh=1&amp;q=Paged"'), 'Refreshing should preserve the current search query.');
-    $assert(str_contains($firstPageBody, 'href="/">Clear search'), 'A filtered directory should offer a clear-search link.');
-    $assert(str_contains($firstPageBody, 'class="home-layout"') && str_contains($firstPageBody, 'class="card manual-card"'), 'The home page should group the directory and manual access in distinct layout panels.');
+    [$firstPageStatus, $firstPage, $firstPageRaw] = $apiRequest($presentationSession, '/api/dialogs?q=Paged');
+    $assert(str_contains($firstPageStatus, '200'), 'A filtered conversation list should load successfully.');
+    $assert(($firstPage['page'] ?? null) === 1 && ($firstPage['pages'] ?? null) === 2 && ($firstPage['total'] ?? null) === 26, 'The directory should report its current page and total pages.');
+    $assert(($firstPage['query'] ?? null) === 'Paged', 'The directory should echo the search query.');
+    $assert(($firstPage['items'][0]['name'] ?? null) === '<img src=x onerror=alert(1)> Paged conversation 1', 'Conversation names should be sent as data, unchanged (React escapes them).');
+    $assert(($firstPage['items'][0]['username'] ?? null) === 'sample_channel', 'Conversation usernames should be included.');
+    $assert(str_contains($firstPageRaw, '"name":"<img'), 'The API should send JSON, not HTML.');
 
-    [, $secondPageBody] = $homeRequest($presentationSession, '/?q=Paged&page=2');
-    $assert(str_contains($secondPageBody, 'Page 2 of 2'), 'The next conversation page should render its page number.');
-    $assert(str_contains($secondPageBody, 'Paged conversation 26'), 'The final conversation should appear on the second page.');
-    $assert(str_contains($secondPageBody, 'href="/?page=1&amp;q=Paged"'), 'The previous-page link should preserve the current search query.');
+    [, $secondPage] = $apiRequest($presentationSession, '/api/dialogs?q=Paged&page=2');
+    $assert(($secondPage['page'] ?? null) === 2, 'The next conversation page should report its page number.');
+    $assert(in_array('Paged conversation 26', $names($secondPage), true), 'The final conversation should appear on the second page.');
 
-    [, $noMatchesBody] = $homeRequest($presentationSession, '/?q=NotFound');
-    $assert(str_contains($noMatchesBody, 'No matching conversations'), 'A search with no results should have a distinct empty state.');
-    $assert(str_contains($noMatchesBody, 'href="/">Clear search'), 'The no-results state should provide a way to reset the search.');
+    [, $noMatches] = $apiRequest($presentationSession, '/api/dialogs?q=NotFound');
+    $assert(($noMatches['total'] ?? null) === 0 && ($noMatches['error'] ?? null) === '', 'A search with no results should be an empty, successful result.');
 
-    [$mediaStatus, $mediaBody] = $homeRequest($presentationSession, '/media?chat=%40sample%26channel&type=video');
-    $assert(str_contains($mediaStatus, '200'), 'An authenticated media page should render successfully.');
-    $assert(str_contains($mediaBody, 'Media in @sample&amp;channel'), 'Chat identifiers should be escaped in the media heading.');
-    $assert(str_contains($mediaBody, '&lt;video &amp; clip&gt;.mp4'), 'Media filenames should be escaped by the template.');
-    $assert(!str_contains($mediaBody, '<video & clip>.mp4'), 'Media filenames should not be rendered as markup.');
-    $assert(str_contains($mediaBody, 'data-label="Type">video</td>'), 'Document MIME types should still be presented as videos.');
-    $assert(str_contains($mediaBody, 'href="/download?chat=%40sample%26channel&amp;id=707"'), 'Media download links should encode chat identifiers.');
-    $assert(!str_contains($mediaBody, 'Older messages'), 'No older-media link should be shown once the history is exhausted.');
-    $assert(!str_contains($mediaBody, 'photo_706.jpg'), 'The media type filter should exclude photos from a video listing.');
+    [$mediaStatus, $media] = $apiRequest($presentationSession, '/api/media?chat=%40sample%26channel&type=video');
+    $mediaItems = $media['items'] ?? [];
+    $assert(str_contains($mediaStatus, '200'), 'An authenticated media request should succeed.');
+    $assert(($media['chat'] ?? null) === '@sample&channel' && ($media['type'] ?? null) === 'video', 'The media answer should echo the chat and type.');
+    $assert(count($mediaItems) === 1 && ($mediaItems[0]['name'] ?? null) === '<video & clip>.mp4', 'Media filenames should be sent unchanged.');
+    $assert(($mediaItems[0]['type'] ?? null) === 'video', 'Document MIME types should still be presented as videos.');
+    $assert(($mediaItems[0]['downloadUrl'] ?? null) === '/download?chat=%40sample%26channel&id=707', 'Media download links should encode chat identifiers.');
+    $assert(array_key_exists('nextOffset', $media) && $media['nextOffset'] === null, 'No older page should be offered once the history is exhausted.');
 
-    [$allMediaStatus, $allMediaBody] = $homeRequest($presentationSession, '/media?chat=%40sample%26channel');
-    $assert(str_contains($allMediaStatus, '200') && str_contains($allMediaBody, 'photo_706.jpg') && str_contains($allMediaBody, 'id=707'), 'The unfiltered list should show photos and files.');
-    $assert(!str_contains($allMediaBody, 'id=705') && !str_contains($allMediaBody, 'id=704') && !str_contains($allMediaBody, 'WebPage'), 'Text messages and link previews should not be listed.');
-    $assert(substr_count($allMediaBody, 'data-label="Type">') === 2, 'Only the two downloadable messages should be listed.');
+    [$allMediaStatus, $allMedia] = $apiRequest($presentationSession, '/api/media?chat=%40sample%26channel');
+    $allIds = array_column($allMedia['items'] ?? [], 'id');
+    sort($allIds);
+    $assert(str_contains($allMediaStatus, '200') && $allIds === [706, 707], 'The unfiltered list should show the photo and the file, and not text messages or link previews.');
+    $assert(in_array('photo_706.jpg', array_column($allMedia['items'] ?? [], 'name'), true), 'Photos should get a generated file name.');
+
+    [$badTypeStatus, $badType] = $apiRequest($presentationSession, '/api/media?chat=%40sample%26channel&type=bogus');
+    $assert(str_contains($badTypeStatus, '200') && ($badType['type'] ?? null) === '', 'An unknown media type should fall back to all media.');
 
     // Thumbnails: an image with a blurred placeholder when Telegram has one, an icon otherwise.
-    $assert(str_contains($allMediaBody, 'src="/thumbnail?chat=%40sample%26channel&amp;id=707"') && str_contains($allMediaBody, 'loading="lazy"'), 'Media with a thumbnail should show it lazily.');
-    $assert(str_contains($allMediaBody, "background-image: url('data:image/jpeg;base64,"), 'The embedded preview should be shown while the thumbnail loads.');
-    $assert(str_contains($allMediaBody, 'media-thumb-icon media-thumb-photo'), 'Media without a thumbnail should show a type icon.');
+    $byId = array_column($allMedia['items'] ?? [], null, 'id');
+    $assert(($byId[707]['thumbnailUrl'] ?? null) === '/thumbnail?chat=%40sample%26channel&id=707', 'Media with a thumbnail should link to it.');
+    $assert(str_starts_with((string) ($byId[707]['placeholder'] ?? ''), 'data:image/jpeg;base64,'), 'The embedded preview should be sent to show while the thumbnail loads.');
+    $assert(array_key_exists('thumbnailUrl', $byId[706] ?? []) && $byId[706]['thumbnailUrl'] === null && ($byId[706]['type'] ?? null) === 'photo', 'Media without a thumbnail should have no thumbnail link, so the page shows a type icon.');
     $thumbnailRequest = static function (string $sessionId, string $path) use ($port): array {
         $context = stream_context_create(['http' => [
             'header' => 'Cookie: ' . session_name() . '=' . $sessionId,
@@ -449,8 +452,10 @@ try {
     [$anonymousThumbStatus] = $thumbnailRequest($anonymousSession, '/thumbnail?chat=%40sample%26channel&id=707');
     $assert(str_contains($anonymousThumbStatus, '401'), 'Thumbnails should require a logged-in browser.');
 
-    [$noChatStatus, $noChatBody] = $homeRequest($presentationSession, '/media');
-    $assert(str_contains($noChatStatus, '200') && str_contains($noChatBody, 'No chat selected.'), 'The media template should handle a missing chat selection.');
+    [$noChatStatus, $noChat] = $apiRequest($presentationSession, '/api/media');
+    $assert(str_contains($noChatStatus, '400') && ($noChat['error'] ?? null) === 'No chat selected.', 'A media request without a chat should be rejected.');
+    [$anonymousMediaStatus] = $apiRequest($anonymousSession, '/api/media?chat=x');
+    $assert(str_contains($anonymousMediaStatus, '401'), 'Media lists should require a logged-in browser.');
 } finally {
     proc_terminate($server);
     proc_close($server);
