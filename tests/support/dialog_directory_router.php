@@ -34,6 +34,17 @@ class SimulatedDialogDirectoryWebTelegramClient extends WebTelegramClient
         };
     }
 
+    /** Stands for MadelineProto, which streams the media inline with its real type. */
+    public function previewToBrowser(string $chat, int $messageId): void
+    {
+        if ($messageId !== 707) {
+            throw new RuntimeException('Message has no media payload');
+        }
+        header('Content-Type: video/mp4');
+        header('Content-Disposition: inline');
+        echo 'video bytes';
+    }
+
     /** Message 707 is a video, 706 a photo; others fail like a deleted message. */
     public function downloadToPath(string $chat, int $messageId, string $path, ?callable $progress = null): string
     {

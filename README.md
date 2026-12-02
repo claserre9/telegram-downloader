@@ -241,6 +241,7 @@ The JSON API is handled in `src/WebController.php`:
 | `GET /api/dialogs?q=&page=&refresh=1` | Conversation directory. |
 | `GET /api/media?chat=&type=&offset=` | Photos and files of a chat; `nextOffset` loads older messages. |
 | `GET /thumbnail`, `GET /download` | Thumbnail images and streamed downloads, opened directly by the browser. |
+| `GET /preview?chat=&id=` | A photo or video shown in the page (inline, with range requests), for the preview window. |
 | `GET /download-zip?chat=&ids=12,15&progress=` | Selected media of a chat as one streamed ZIP archive (at most 100). `progress` is an ID of 32 hexadecimal characters chosen by the page. |
 | `GET /api/zip-progress?id=` | Progress of that ZIP download, for the browser that started it. |
 
@@ -257,7 +258,12 @@ already logged in before per-browser sessions continue to use `sessions/web.sess
 Treat all files in `sessions/` as secrets and do not share or expose them.
 Use the manual chat field if a conversation is not listed; public channels and groups can be
 opened by `@username` without joining them. Then browse media by chat/channel,
-filter by type, paginate, and download files. Tick several media (or all loaded media with the
+filter by type, paginate, and download files. Photos and videos can be viewed before downloading them:
+click the thumbnail, or **View** / **Watch**, to open them in a preview window, and move between
+them with the arrows (or the ← → keys). Videos start playing at once and can be sought, because
+the browser fetches only the parts it needs from Telegram. Photos, JPEG/PNG/GIF/WebP images and
+MP4/WebM videos can be previewed; other files can only be downloaded, and a video whose codec the
+browser cannot play shows a download button instead. Tick several media (or all loaded media with the
 header checkbox) and use **Download selected as ZIP** to get them in one archive, up to 100 at a
 time. The server fetches them one by one from Telegram into `downloads/.web-tmp`, adds each to the
 ZIP as it streams to the browser, and deletes it right away; a media that cannot be downloaded is

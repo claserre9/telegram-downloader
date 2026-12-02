@@ -84,6 +84,7 @@ $app->any('/api/{path:.*}', static function (Request $request, Response $respons
 // Binary streams, opened directly by the browser (<img src>, download links).
 $app->get('/thumbnail', [$controller, 'thumbnail']);
 $app->get('/download', [$controller, 'download']);
+$app->get('/preview', [$controller, 'preview']);
 $app->get('/download-zip', [$controller, 'downloadZip']);
 
 // The React interface: built assets under /build/, index.html for every page.

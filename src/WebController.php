@@ -274,6 +274,28 @@ final class WebController
         });
     }
 
+    /**
+     * A photo or video shown in the page before it is downloaded: GET /preview?chat=&id=
+     * Loaded by <img> and <video> elements, which send range requests to seek in videos.
+     */
+    public function preview(Request $request, Response $response): Response
+    {
+        if (!$this->isLoggedIn()) {
+            return $response->withStatus(401);
+        }
+
+        $params = $request->getQueryParams();
+        $chat = is_string($params['chat'] ?? null) ? trim($params['chat']) : '';
+        $id = isset($params['id']) ? (int) $params['id'] : 0;
+        if ($chat === '' || $id <= 0) {
+            return $response->withStatus(400);
+        }
+
+        return BrowserDownload::stream($response, function () use ($chat, $id): void {
+            ($this->clientFactory)()->previewToBrowser($chat, $id);
+        });
+    }
+
     /** Selected media of a chat as one ZIP archive: GET /download-zip?chat=&ids=12,15,20 */
     public function downloadZip(Request $request, Response $response): Response
     {
@@ -384,6 +406,7 @@ final class WebController
         }
 
         $query = http_build_query(['chat' => $chat, 'id' => $messageId], '', '&', PHP_QUERY_RFC3986);
+        $preview = MediaPreview::of($message);
 
         return [
             'id' => $messageId,
@@ -394,6 +417,9 @@ final class WebController
             'name' => $fileName,
             'size' => $client->formatSize($fileSize),
             'downloadUrl' => '/download?' . $query,
+            // Photos and videos the browser can show before they are downloaded.
+            'preview' => $preview['kind'] ?? null,
+            'previewUrl' => $preview === null ? null : '/preview?' . $query,
         ];
     }
 

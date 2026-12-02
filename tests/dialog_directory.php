@@ -452,6 +452,20 @@ try {
     [$anonymousThumbStatus] = $thumbnailRequest($anonymousSession, '/thumbnail?chat=%40sample%26channel&id=707');
     $assert(str_contains($anonymousThumbStatus, '401'), 'Thumbnails should require a logged-in browser.');
 
+    // Previews: photos and videos are shown in the page before they are downloaded.
+    $assert(($byId[707]['preview'] ?? null) === 'video' && ($byId[707]['previewUrl'] ?? null) === '/preview?chat=%40sample%26channel&id=707', 'An MP4 video should be previewable.');
+    $assert(($byId[706]['preview'] ?? null) === 'image' && ($byId[706]['previewUrl'] ?? null) === '/preview?chat=%40sample%26channel&id=706', 'A photo should be previewable.');
+    [$previewStatus, $previewHeaders, $previewBody] = $thumbnailRequest($presentationSession, '/preview?chat=%40sample%26channel&id=707');
+    $assert(str_contains($previewStatus, '200') && ($previewHeaders['content-type'] ?? '') === 'video/mp4' && $previewBody === 'video bytes', 'The preview route should stream the media.');
+    [$failedPreviewStatus] = $thumbnailRequest($presentationSession, '/preview?chat=%40sample%26channel&id=999');
+    $assert(str_contains($failedPreviewStatus, '500'), 'A preview that fails before streaming should be an error.');
+    foreach (['/preview?chat=&id=707', '/preview?chat=x&id=0', '/preview?chat=x'] as $badPreview) {
+        [$badPreviewStatus] = $thumbnailRequest($presentationSession, $badPreview);
+        $assert(str_contains($badPreviewStatus, '400'), 'An invalid preview request should be refused: ' . $badPreview);
+    }
+    [$anonymousPreviewStatus] = $thumbnailRequest($anonymousSession, '/preview?chat=x&id=707');
+    $assert(str_contains($anonymousPreviewStatus, '401'), 'Previews should require a logged-in browser.');
+
     // Selected media as one ZIP archive.
     $progressId = bin2hex(random_bytes(16));
     [$zipStatus, $zipHeaders, $zipBody] = $thumbnailRequest($presentationSession, '/download-zip?chat=%40sample%26channel&ids=707,706,999&progress=' . $progressId);

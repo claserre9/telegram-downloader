@@ -264,6 +264,36 @@ class WebTelegramClient extends TelegramClient
     }
 
     /**
+     * Stream a photo or video to the browser so it is shown in the page rather than saved.
+     * Range requests are supported, so a video starts playing at once and can be sought.
+     *
+     * @throws \InvalidArgumentException If inputs are invalid or the media cannot be previewed.
+     * @throws RuntimeException If Madeline is not initialized or the message has no media.
+     * @throws Throwable If the download fails.
+     */
+    public function previewToBrowser(string $chat, int $messageId): void
+    {
+        $chat = trim($chat);
+        if ($chat === '' || $messageId <= 0) {
+            throw new \InvalidArgumentException('Invalid chat or message ID.');
+        }
+        $madeline = $this->getMadeline();
+        if (!$madeline) {
+            throw new RuntimeException('Madeline not initialized');
+        }
+
+        $message = $this->findMediaMessage($chat, $messageId);
+        $preview = MediaPreview::of($message);
+        if ($preview === null) {
+            throw new \InvalidArgumentException('This media cannot be previewed: download it instead.');
+        }
+        ['name' => $name, 'size' => $size] = self::fileOf($message);
+
+        // With its real MIME type, MadelineProto serves the media inline (images, videos), in a sandbox.
+        $madeline->downloadToBrowser($message, null, $size, $name, $preview['mime']);
+    }
+
+    /**
      * Download a message's media to a file on the server, for the ZIP of selected media.
      *
      * @param (callable(float): void)|null $progress Receives the download progress, from 0 to 100.

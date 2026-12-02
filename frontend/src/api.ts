@@ -39,6 +39,9 @@ export interface MediaItem {
   name: string;
   size: string;
   downloadUrl: string;
+  /** Photos and videos the browser can show before they are downloaded. */
+  preview: 'image' | 'video' | null;
+  previewUrl: string | null;
 }
 
 export interface MediaPage {

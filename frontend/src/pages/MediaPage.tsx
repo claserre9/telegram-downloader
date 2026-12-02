@@ -3,6 +3,7 @@ import { Link, useSearchParams } from 'react-router';
 import { api, newProgressId, zipDownloadUrl, type MediaItem, type MediaType } from '../api';
 import { Layout, useApiError } from '../Layout';
 import { MediaTypeSelect } from './HomePage';
+import { MediaPreviewDialog } from './MediaPreviewDialog';
 import { ZipDownloadProgress, type ZipJob } from './ZipDownloadProgress';
 
 const MEDIA_TYPES: MediaType[] = ['', 'photo', 'video', 'document', 'audio'];
@@ -24,6 +25,10 @@ export function MediaPage() {
   const [loaded, setLoaded] = useState(false);
   const [selected, setSelected] = useState<ReadonlySet<number>>(new Set());
   const [zipJobs, setZipJobs] = useState<ZipJob[]>([]);
+  /** Message ID of the media shown in the preview dialog. */
+  const [previewId, setPreviewId] = useState<number | null>(null);
+  const previewable = items.filter((item) => item.previewUrl !== null);
+  const previewIndex = previewable.findIndex((item) => item.id === previewId);
   // Ignores the answer of a request made for another chat or type.
   const latestRequest = useRef(0);
 
@@ -63,6 +68,7 @@ export function MediaPage() {
     setError('');
     setLoaded(false);
     setSelected(new Set());
+    setPreviewId(null);
     void load();
   }, [load]);
 
@@ -129,7 +135,7 @@ export function MediaPage() {
                     ))}
                   </div>
                 )}
-                <MediaTable items={items} selected={selected} onChange={setSelected} />
+                <MediaTable items={items} selected={selected} onChange={setSelected} onPreview={setPreviewId} />
               </>
             )}
 
@@ -143,6 +149,15 @@ export function MediaPage() {
           </>
         )}
       </section>
+
+      {previewIndex >= 0 && (
+        <MediaPreviewDialog
+          items={previewable}
+          index={previewIndex}
+          onNavigate={(index) => setPreviewId(previewable[index]?.id ?? null)}
+          onClose={() => setPreviewId(null)}
+        />
+      )}
     </Layout>
   );
 }
@@ -199,7 +214,7 @@ function SelectionBar({
   );
 }
 
-function MediaTable({ items, selected, onChange }: SelectionProps) {
+function MediaTable({ items, selected, onChange, onPreview }: SelectionProps & { onPreview: (id: number) => void }) {
   const selectedCount = items.filter((item) => selected.has(item.id)).length;
   const allSelected = items.length > 0 && selectedCount === items.length;
 
@@ -252,36 +267,72 @@ function MediaTable({ items, selected, onChange }: SelectionProps) {
               />
             </td>
             <td data-label="Preview" className="media-preview">
-              {item.thumbnailUrl ? (
-                // Downloads are plain links: the browser streams the file instead of holding it in memory.
-                <a href={item.downloadUrl} tabIndex={-1}>
-                  <img
-                    className="media-thumb"
-                    src={item.thumbnailUrl}
-                    alt=""
-                    width={96}
-                    height={72}
-                    loading="lazy"
-                    decoding="async"
-                    style={item.placeholder ? { backgroundImage: `url("${item.placeholder}")` } : undefined}
-                  />
-                </a>
-              ) : (
-                <span className={`media-thumb media-thumb-icon media-thumb-${item.type}`} aria-hidden="true">
-                  {ICONS[item.type] ?? '📄'}
-                </span>
-              )}
+              <MediaThumb item={item} onPreview={onPreview} />
             </td>
             <td data-label="Date">{item.date}</td>
             <td data-label="Type">{item.type}</td>
             <td data-label="Name">{item.name}</td>
             <td data-label="Size">{item.size}</td>
             <td data-label="Action">
-              <a href={item.downloadUrl}>Download</a>
+              <span className="media-actions">
+                {item.previewUrl !== null && (
+                  <button type="button" className="link-button" onClick={() => onPreview(item.id)}>
+                    {item.preview === 'video' ? 'Watch' : 'View'}
+                  </button>
+                )}
+                <a href={item.downloadUrl}>Download</a>
+              </span>
             </td>
           </tr>
         ))}
       </tbody>
     </table>
+  );
+}
+
+/** The thumbnail opens the preview of photos and videos; other media are downloaded, as before. */
+function MediaThumb({ item, onPreview }: { item: MediaItem; onPreview: (id: number) => void }) {
+  const image = item.thumbnailUrl ? (
+    <img
+      className="media-thumb"
+      src={item.thumbnailUrl}
+      alt=""
+      width={96}
+      height={72}
+      loading="lazy"
+      decoding="async"
+      style={item.placeholder ? { backgroundImage: `url("${item.placeholder}")` } : undefined}
+    />
+  ) : (
+    <span className={`media-thumb media-thumb-icon media-thumb-${item.type}`} aria-hidden="true">
+      {ICONS[item.type] ?? '📄'}
+    </span>
+  );
+
+  if (item.previewUrl !== null) {
+    return (
+      <button
+        type="button"
+        className="media-thumb-button"
+        aria-label={`${item.preview === 'video' ? 'Watch' : 'View'} ${item.name}`}
+        onClick={() => onPreview(item.id)}
+      >
+        {image}
+        {item.preview === 'video' && (
+          <span className="media-thumb-play" aria-hidden="true">
+            ▶
+          </span>
+        )}
+      </button>
+    );
+  }
+
+  // Downloads are plain links: the browser streams the file instead of holding it in memory.
+  return item.thumbnailUrl ? (
+    <a href={item.downloadUrl} tabIndex={-1}>
+      {image}
+    </a>
+  ) : (
+    image
   );
 }
