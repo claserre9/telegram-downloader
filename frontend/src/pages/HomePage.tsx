@@ -15,6 +15,35 @@ const pageLink = (page: number, query: string): string => {
   return search === '' ? '/' : `/?${search}`;
 };
 
+const TYPE_LABELS: Record<string, string> = {
+  user: 'Private',
+  bot: 'Bot',
+  chat: 'Group',
+  group: 'Group',
+  supergroup: 'Group',
+  channel: 'Channel',
+};
+
+const typeLabel = (type: string): string => TYPE_LABELS[type] ?? type;
+
+/** Up to two letters from the conversation's name, as Telegram shows when there is no photo. */
+const initials = (name: string): string => {
+  const words = name.match(/[\p{L}\p{N}]+/gu) ?? [];
+  const letters = words.slice(0, 2).map((word) => [...word][0].toUpperCase());
+  return letters.join('') || '#';
+};
+
+const AVATAR_COLORS = ['#e17076', '#eda86c', '#a695e7', '#7bc862', '#6ec9cb', '#65aadd', '#ee7aae'];
+
+/** The same colour for a conversation on every visit. */
+const avatarColor = (id: string): string => {
+  let hash = 0;
+  for (const char of id) {
+    hash = (hash * 31 + char.charCodeAt(0)) | 0;
+  }
+  return AVATAR_COLORS[Math.abs(hash) % AVATAR_COLORS.length];
+};
+
 export function HomePage() {
   const navigate = useNavigate();
   const apiError = useApiError();
@@ -128,31 +157,25 @@ export function HomePage() {
                   Page {directory.page} of {directory.pages}
                 </span>
               </p>
-              <table className="directory-table">
-                <thead>
-                  <tr>
-                    <th scope="col">Conversation</th>
-                    <th scope="col">Type</th>
-                    <th scope="col">Action</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {directory.items.map((dialog) => (
-                    <tr key={dialog.id}>
-                      <td data-label="Conversation">
-                        <span className="conversation-name">{dialog.name}</span>
-                        {dialog.username !== '' && <span className="conversation-username">@{dialog.username}</span>}
-                      </td>
-                      <td data-label="Type">{dialog.type}</td>
-                      <td data-label="Action">
-                        <Link className="browse-link" to={`/media?chat=${encodeURIComponent(dialog.id)}`}>
-                          Browse media <span aria-hidden="true">→</span>
-                        </Link>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+              <ul className="dialog-list">
+                {directory.items.map((dialog) => (
+                  <li key={dialog.id}>
+                    <Link className="dialog-row" to={`/media?chat=${encodeURIComponent(dialog.id)}`}>
+                      <span className="dialog-avatar" style={{ background: avatarColor(dialog.id) }} aria-hidden="true">
+                        {initials(dialog.name)}
+                      </span>
+                      <span className="dialog-text">
+                        <span className="dialog-name">{dialog.name}</span>
+                        {dialog.username !== '' && <span className="dialog-username">@{dialog.username}</span>}
+                      </span>
+                      <span className={`dialog-type dialog-type-${dialog.type}`}>{typeLabel(dialog.type)}</span>
+                      <span className="dialog-chevron" aria-hidden="true">
+                        ›
+                      </span>
+                    </Link>
+                  </li>
+                ))}
+              </ul>
               <nav className="pagination" aria-label="Conversation pages">
                 {directory.page > 1 ? <Link to={pageLink(directory.page - 1, query)}>Previous</Link> : <span />}
                 {directory.page < directory.pages && <Link to={pageLink(directory.page + 1, query)}>Next</Link>}
