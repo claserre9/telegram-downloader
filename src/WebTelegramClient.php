@@ -264,8 +264,8 @@ class WebTelegramClient extends TelegramClient
     }
 
     /**
-     * Stream a photo or video to the browser so it is shown in the page rather than saved.
-     * Range requests are supported, so a video starts playing at once and can be sought.
+     * Stream a photo, video or audio file to the browser so it is shown or played in the page rather
+     * than saved. Range requests are supported, so a video or song starts playing at once and can be sought.
      *
      * @throws \InvalidArgumentException If inputs are invalid or the media cannot be previewed.
      * @throws RuntimeException If Madeline is not initialized or the message has no media.
@@ -289,7 +289,7 @@ class WebTelegramClient extends TelegramClient
         }
         ['name' => $name, 'size' => $size] = self::fileOf($message);
 
-        // With its real MIME type, MadelineProto serves the media inline (images, videos), in a sandbox.
+        // With its real MIME type, MadelineProto serves the media inline (images, videos, audio), in a sandbox.
         $madeline->downloadToBrowser($message, null, $size, $name, $preview['mime']);
     }
 

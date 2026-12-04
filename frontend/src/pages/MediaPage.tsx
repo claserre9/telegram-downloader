@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
-import { api, newProgressId, zipDownloadUrl, type MediaItem, type MediaType } from '../api';
+import { api, newProgressId, previewVerb, zipDownloadUrl, type MediaItem, type MediaType } from '../api';
 import { Layout, useApiError } from '../Layout';
 import { MediaPreviewDialog } from './MediaPreviewDialog';
 import { ZipDownloadProgress, type ZipJob } from './ZipDownloadProgress';
@@ -348,7 +348,7 @@ function MediaTile({
       <span className="media-tile-name">{item.name}</span>
     </span>
   );
-  const verb = item.preview === 'video' ? 'Watch' : 'View';
+  const verb = previewVerb(item);
 
   let body;
   if (selecting) {
@@ -514,7 +514,7 @@ function MediaTable({ items, selected, onChange, onPreview }: SelectionProps & {
                 <span className="media-actions">
                   {item.previewUrl !== null && (
                     <button type="button" className="link-button" onClick={() => onPreview(item.id)}>
-                      {item.preview === 'video' ? 'Watch' : 'View'}
+                      {previewVerb(item)}
                     </button>
                   )}
                   <a href={item.downloadUrl}>Download</a>
@@ -552,7 +552,7 @@ function MediaThumb({ item, onPreview }: { item: MediaItem; onPreview: (id: numb
       <button
         type="button"
         className="media-thumb-button"
-        aria-label={`${item.preview === 'video' ? 'Watch' : 'View'} ${item.name}`}
+        aria-label={`${previewVerb(item)} ${item.name}`}
         onClick={() => onPreview(item.id)}
       >
         {image}
