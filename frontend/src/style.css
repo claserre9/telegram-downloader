@@ -1063,6 +1063,40 @@ img.preview-media {
     text-align: center;
 }
 
+.preview-audio {
+    display: grid;
+    justify-items: center;
+    gap: 1rem;
+    width: min(100%, 28rem);
+    padding: 2rem 1.5rem;
+    color: #fff;
+    text-align: center;
+}
+
+.preview-audio-cover {
+    width: 10rem;
+    height: 10rem;
+    object-fit: cover;
+    border-radius: 0.75rem;
+    box-shadow: 0 8px 24px rgb(0 0 0 / 35%);
+}
+
+.preview-audio-icon {
+    display: grid;
+    place-items: center;
+    font-size: 4rem;
+    background: linear-gradient(135deg, #65aadd, #a695e7);
+}
+
+.preview-audio-name {
+    margin: 0;
+    font-weight: 600;
+}
+
+.preview-audio audio {
+    width: 100%;
+}
+
 .preview-nav {
     position: absolute;
     top: 50%;

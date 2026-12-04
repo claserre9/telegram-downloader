@@ -39,10 +39,15 @@ export interface MediaItem {
   name: string;
   size: string;
   downloadUrl: string;
-  /** Photos and videos the browser can show before they are downloaded. */
-  preview: 'image' | 'video' | null;
+  /** Photos, videos and audio the browser can show or play before they are downloaded. */
+  preview: 'image' | 'video' | 'audio' | null;
   previewUrl: string | null;
 }
+
+const PREVIEW_VERBS = { image: 'View', video: 'Watch', audio: 'Listen' } as const;
+
+/** The action of the preview: View a photo, Watch a video, Listen to audio. */
+export const previewVerb = (item: MediaItem): string => (item.preview === null ? 'Download' : PREVIEW_VERBS[item.preview]);
 
 export interface MediaPage {
   chat: string;

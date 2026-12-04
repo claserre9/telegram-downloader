@@ -9,7 +9,7 @@ interface Props {
   onClose: () => void;
 }
 
-/** Shows a photo or plays a video in a modal dialog, before the user decides to download it. */
+/** Shows a photo or plays a video or audio file in a modal dialog, before the user decides to download it. */
 export function MediaPreviewDialog({ items, index, onNavigate, onClose }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const item = items[index];
@@ -32,8 +32,8 @@ export function MediaPreviewDialog({ items, index, onNavigate, onClose }: Props)
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      // Arrow keys move between media, except while seeking in the video.
-      if (event.target instanceof HTMLVideoElement) {
+      // Arrow keys move between media, except while seeking in a video or song.
+      if (event.target instanceof HTMLMediaElement) {
         return;
       }
       if (event.key === 'ArrowLeft' && hasPrevious) {
@@ -93,11 +93,33 @@ export function MediaPreviewDialog({ items, index, onNavigate, onClose }: Props)
               <p>
                 {item.preview === 'video'
                   ? 'Your browser cannot play this video (its format is not supported).'
-                  : 'This image could not be loaded.'}
+                  : item.preview === 'audio'
+                    ? 'Your browser cannot play this audio file (its format is not supported).'
+                    : 'This image could not be loaded.'}
               </p>
               <a className="button" href={item.downloadUrl}>
                 Download it instead
               </a>
+            </div>
+          ) : item.preview === 'audio' ? (
+            <div className="preview-audio">
+              {item.thumbnailUrl ? (
+                <img className="preview-audio-cover" src={item.thumbnailUrl} alt="" />
+              ) : (
+                <span className="preview-audio-cover preview-audio-icon" aria-hidden="true">
+                  ♪
+                </span>
+              )}
+              <p className="preview-audio-name">{item.name}</p>
+              {/* key: a new element per media, so the previous song stops. */}
+              <audio
+                key={item.id}
+                src={item.previewUrl}
+                controls
+                autoPlay
+                preload="metadata"
+                onError={() => setFailedId(item.id)}
+              />
             </div>
           ) : item.preview === 'video' ? (
             // key: a new element per media, so the previous video stops.
